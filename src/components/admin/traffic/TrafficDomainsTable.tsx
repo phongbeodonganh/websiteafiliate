@@ -25,7 +25,9 @@ import {
   SlidersHorizontal,
   StickyNote,
   Trash2,
+  Upload,
 } from 'lucide-react';
+import TrafficImportModal from './TrafficImportModal';
 import { dialog } from '@/lib/dialog';
 import {
   formatDateTime,
@@ -473,9 +475,12 @@ export default function TrafficDomainsTable({
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState<QuickFilters>(EMPTY_FILTERS);
   const [showColumns, setShowColumns] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   // Bảng chỉ render sau khi admin đăng nhập (client-side), nên đọc trực tiếp
   // localStorage ở initializer là an toàn — subtree này không bao giờ SSR.
   const [visibleOptional, setVisibleOptional] = useState<Set<ColumnKey>>(readStoredOptionalColumns);
+
+  const existingDomainSet = useMemo(() => new Set(rows.map((r) => r.domain.toLowerCase())), [rows]);
 
   const activeColumns = useMemo(
     () => COLUMNS.filter((column) => !column.optional || visibleOptional.has(column.key)),
@@ -855,6 +860,14 @@ export default function TrafficDomainsTable({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setShowImportModal(true)}
+            title="Import danh sách domain từ file TXT, CSV hoặc dán văn bản để chạy đồng thời"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold border border-amber-500/40 text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 transition-colors cursor-pointer"
+          >
+            <Upload size={14} /> Import danh sách
+          </button>
+          <button
+            type="button"
             onClick={() => setShowFilters((current) => !current)}
             aria-expanded={showFilters}
             className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
@@ -1076,6 +1089,15 @@ export default function TrafficDomainsTable({
           </table>
         </div>
       </div>
+
+      {showImportModal && (
+        <TrafficImportModal
+          existingDomains={existingDomainSet}
+          onClose={() => setShowImportModal(false)}
+          onSuccessRow={onAdded}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }

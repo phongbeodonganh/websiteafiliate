@@ -399,6 +399,11 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
     expect(source.indexOf('SkeletonRow')).toBeGreaterThan(-1);
   });
 
+  it('renders the Import danh sách button and mounts TrafficImportModal', () => {
+    expect(source.indexOf('Import danh sách')).toBeGreaterThan(-1);
+    expect(source.indexOf('<TrafficImportModal')).toBeGreaterThan(-1);
+  });
+
   it('the settings card renders in the Quản lý cấu hình branch, the table in the Domains branch', () => {
     const page = readSource('src/app/admin/page.tsx');
     // The config branch (ternary) is listed before the domains branch, so the
@@ -619,5 +624,41 @@ describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
     expect(source.indexOf('seranking/competitors?domain=')).toBeGreaterThan(-1);
     expect(source.indexOf('Tải mẫu quảng cáo')).toBeGreaterThan(-1);
     expect(source.indexOf('Tải đối thủ quảng cáo')).toBeGreaterThan(-1);
+  });
+});
+
+describe('TrafficImportModal contract (bulk domain import and concurrent processing)', () => {
+  const source = readSource('src/components/admin/traffic/TrafficImportModal.tsx');
+
+  it('provides both file upload and text paste tabs with Excel and CSV support', () => {
+    expect(source.indexOf('Tải tệp lên (.xlsx, .csv, .txt)')).toBeGreaterThan(-1);
+    expect(source.indexOf('Dán danh sách domain')).toBeGreaterThan(-1);
+    expect(source.indexOf('accept=".xlsx,.xls,.csv,.txt"')).toBeGreaterThan(-1);
+  });
+
+  it('provides downloadable templates for Excel (.xlsx) and CSV', () => {
+    expect(source.indexOf('Mẫu Excel (.xlsx)')).toBeGreaterThan(-1);
+    expect(source.indexOf('Mẫu CSV')).toBeGreaterThan(-1);
+    expect(source.indexOf('generateDomainTemplateXlsx')).toBeGreaterThan(-1);
+    expect(source.indexOf('generateDomainTemplateCsv')).toBeGreaterThan(-1);
+  });
+
+  it('supports concurrency configuration with recommended options', () => {
+    expect(source.indexOf('CONCURRENCY_OPTIONS')).toBeGreaterThan(-1);
+    expect(source.indexOf('Số luồng chạy đồng thời')).toBeGreaterThan(-1);
+  });
+
+  it('includes skip-existing toggle and live validation stats', () => {
+    expect(source.indexOf('Bỏ qua domain đã theo dõi')).toBeGreaterThan(-1);
+    expect(source.indexOf('Tổng phát hiện')).toBeGreaterThan(-1);
+    expect(source.indexOf('Hợp lệ')).toBeGreaterThan(-1);
+  });
+
+  it('displays real-time progress bar, live status counters, and stop/retry controls', () => {
+    expect(source.indexOf('Thành công:')).toBeGreaterThan(-1);
+    expect(source.indexOf('Thất bại:')).toBeGreaterThan(-1);
+    expect(source.indexOf('Dừng quét')).toBeGreaterThan(-1);
+    expect(source.indexOf('Chạy lại')).toBeGreaterThan(-1);
+    expect(source.indexOf('onSuccessRow(')).toBeGreaterThan(-1);
   });
 });
