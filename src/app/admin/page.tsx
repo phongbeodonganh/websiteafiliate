@@ -10,9 +10,14 @@ import { ARTICLE_CONTENT_TYPES, isArticleContentType, articleContentTypeLabel, t
 import RichTextEditor from '@/components/admin/RichTextEditor';
 import TrafficSettingsCard from '@/components/admin/traffic/TrafficSettingsCard';
 import TrafficDomainsTable from '@/components/admin/traffic/TrafficDomainsTable';
-import TrafficDetailModal from '@/components/admin/traffic/TrafficDetailModal';
+import TrafficDomainDetail from '@/components/admin/traffic/TrafficDomainDetail';
 import {
+  applyTrafficRefresh,
+  trafficFetch,
+  trafficWorkspaceView,
   upsertRow,
+  type AffiliateScanData,
+  type AffiliateScanState,
   type TrafficConfigData,
   type TrafficRow,
 } from '@/components/admin/traffic/traffic-helpers';
@@ -288,7 +293,8 @@ export default function AdminDashboardPage() {
   const [trafficConfig, setTrafficConfig] = useState<TrafficConfigData | null>(null);
   const [trafficRows, setTrafficRows] = useState<TrafficRow[]>([]);
   const [trafficLoading, setTrafficLoading] = useState(false);
-  const [trafficDetailRow, setTrafficDetailRow] = useState<TrafficRow | null>(null);
+  const [affiliateScans, setAffiliateScans] = useState<Record<string, AffiliateScanState>>({});
+  const pendingAffiliateScans = React.useRef(new Set<string>());
   // In-page sub-tabs: 'domains' (main data table) vs 'config' (credential management).
   const [trafficSubTab, setTrafficSubTab] = useState<'domains' | 'config'>('domains');
   // Subscribers Leads State
@@ -410,6 +416,8 @@ export default function AdminDashboardPage() {
 
   const router = useRouter();
   const searchParams = useSearchParams();
+  const trafficDomainId = searchParams.get('domainId');
+  const trafficView = trafficWorkspaceView(searchParams.get('view'));
 
   // FE-01: Đồng bộ state điều hướng (tab / bài đang sửa / bài đang preview) vào
   // query string, để nút Back/Forward trình duyệt lùi lại đúng từng bước UI thay
@@ -868,6 +876,33 @@ export default function AdminDashboardPage() {
       .catch(() => {})
       .finally(() => setTrafficLoading(false));
   };
+
+  async function scanTrafficAffiliate(id: string, domain?: string) {
+    if (pendingAffiliateScans.current.has(id)) return;
+    pendingAffiliateScans.current.add(id);
+    setAffiliateScans((previous) => ({
+      ...previous,
+      [id]: { ...previous[id], pending: true, error: null },
+    }));
+
+    const result = await trafficFetch<{ status: string; data: AffiliateScanData }>(
+      `/api/v1/cms/traffic/domains/${encodeURIComponent(id)}/affiliate`,
+      { method: 'POST' },
+    );
+    pendingAffiliateScans.current.delete(id);
+
+    if (result.ok && result.data?.status === 'success' && result.data.data.id === id) {
+      const scan = result.data.data;
+      setAffiliateScans((previous) => ({ ...previous, [id]: { pending: false, error: null, result: scan } }));
+    } else {
+      const message = result.ok ? 'Không thể quét chính sách affiliate lúc này.' : result.message;
+      setAffiliateScans((previous) => ({
+        ...previous,
+        [id]: { ...previous[id], pending: false, error: message },
+      }));
+      if (domain) showCmsToast('error', `${domain} · ${message}`);
+    }
+  }
 
   useEffect(() => {
     if (activeTab === 'users' && currentUser?.role === 'admin') {
@@ -1650,18 +1685,33 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // Traffic Intelligence View (Phase 06): credential settings live in a dedicated
-  // "Quản lý cấu hình" sub-tab; the domains list + detail modal stay on the
-  // default "Domains" sub-tab. Data fetching is delegated to the traffic
-  // components; this renderer stays thin and only owns the config/domains state.
   const renderTrafficView = () => {
     const tabApiMissing = Boolean(trafficConfig && trafficConfig.missing.includes('TABAPI_KEY'));
     const trafficSubTabs: Array<{ id: 'domains' | 'config'; label: string; icon: typeof Globe }> = [
       { id: 'domains', label: 'Domains', icon: Globe },
       { id: 'config', label: 'Quản lý cấu hình', icon: KeyRound },
     ];
+    const rows = trafficRows.map((row) => {
+      const affiliateSummary = affiliateScans[row.id]?.result?.affiliateSummary;
+      if (!affiliateSummary || (row.affiliateSummary && row.affiliateSummary.scannedAt > affiliateSummary.scannedAt)) return row;
+      return { ...row, affiliateSummary };
+    });
     return (
-      <div className="space-y-6 animate-in fade-in duration-500">
+      <>
+      {trafficDomainId && (
+        <TrafficDomainDetail
+          key={trafficDomainId}
+          domainId={trafficDomainId}
+          view={trafficView}
+          config={trafficConfig}
+          scan={affiliateScans[trafficDomainId]}
+          onScan={scanTrafficAffiliate}
+          onRefreshed={(row) => setTrafficRows((prev) => applyTrafficRefresh(prev, row))}
+          onBackToList={() => setTrafficSubTab('domains')}
+          onToast={showCmsToast}
+        />
+      )}
+      <div hidden={Boolean(trafficDomainId)} className="space-y-6 animate-in fade-in duration-500">
         <div className="flex flex-wrap justify-between items-end gap-4">
           <div>
             <h2 className="text-2xl font-bold text-white mb-1">Traffic Intelligence</h2>
@@ -1708,29 +1758,21 @@ export default function AdminDashboardPage() {
             )}
 
             <TrafficDomainsTable
-              rows={trafficRows}
+              rows={rows}
               loading={trafficLoading}
-              onAdded={(row) => setTrafficRows((prev) => upsertRow(prev, row))}
-              onRefreshed={(row) => setTrafficRows((prev) => upsertRow(prev, row))}
+              onAdded={(row, scanPolicy) => {
+                setTrafficRows((prev) => upsertRow(prev, row));
+                if (scanPolicy) void scanTrafficAffiliate(row.id, row.domain);
+              }}
+              onRefreshed={(row) => setTrafficRows((prev) => applyTrafficRefresh(prev, row))}
               onDeleted={(id) => setTrafficRows((prev) => prev.filter((r) => r.id !== id))}
               onRowUpdated={(row) => setTrafficRows((prev) => upsertRow(prev, row))}
-              onOpenDetail={setTrafficDetailRow}
               onToast={showCmsToast}
             />
-
-            {trafficDetailRow && (
-              <TrafficDetailModal
-                key={trafficDetailRow.id}
-                row={trafficDetailRow}
-                config={trafficConfig}
-                onClose={() => setTrafficDetailRow(null)}
-                onRefreshed={(row) => setTrafficRows((prev) => upsertRow(prev, row))}
-                onToast={showCmsToast}
-              />
-            )}
           </>
         )}
       </div>
+      </>
     );
   };
 

@@ -17,6 +17,7 @@ This is a **brownfield hardening roadmap**, not a build-from-scratch plan. The V
 - [ ] **Phase 4: V5.2 Presentation & Brand Alignment** - Bento 7:5 hero, Breaking News ticker, V5.2 palette, settings-driven aidealsuk.com branding (D-003), branded 404/error pages
 - [ ] **Phase 5: Production Readiness** - Modular admin, single canonical schema layer, regression test net, deploy health check + rollback, error monitoring
 - [x] **Phase 6: Traffic Intelligence Tab (traffic-web integration)** *(INSERTED)* - Admin-only Traffic tab: credential management, persistent domain list with Add & run, List-Domain table, detail modal with 5 extended panels (completed 2026-11-14; manual UAT with live TabAPI key deferred)
+- [ ] **Phase 7: Traffic Intelligence Domain Workspace** - Quét chính sách affiliate bằng Gemini, bổ sung Category và Payment Method, mở chi tiết domain với ba tab Overview, Traffic, Ads.
 
 ## Phase Details
 
@@ -166,10 +167,31 @@ Plans:
 - [x] 06-01-PLAN.md — Traffic backend: port traffic-web data layer (12 libs + 6 type modules), masked credential storage (DB primary/env fallback), TrafficDomain collection with add&run/refresh/detail/delete, and all 11 CMS traffic routes (config, domains CRUD, 7 provider panels) — complete 2026-11-14
 - [x] 06-02-PLAN.md — Traffic tab UI: admin-only ?tab=traffic tab, credential settings card (masked display, PUT only-changed-fields, db/env/missing chips), Add & run + 10-column List-Domain table (client search/sort/MoM trend, refresh/delete), detail modal (6-section core report + 5 click-to-load panels with missing-key states) — complete 2026-11-14
 
+### Phase 7: Traffic Intelligence Domain Workspace
+
+**Goal**: Admin tra cứu chính sách affiliate từ một domain, xem Category và Payment Method ở bảng, rồi mở một màn hình chi tiết trong CMS để đánh giá chính sách, traffic và quảng cáo.
+**Depends on**: Phase 6. Có thể triển khai độc lập với Phases 3–5.
+**Requirements**: TRF-06, TRF-07, TRF-08, TRF-09, TRF-10
+**Success Criteria**:
+
+1. Luồng thêm domain khởi động quét bằng một Gemini key phía server. Overview hiển thị trạng thái chương trình, ngưỡng thanh toán, ngành hàng, phương thức, hoa hồng và lưu ý kèm nguồn theo từng mục.
+2. Bảng có Category và Payment Method, bỏ cột Điểm sơ bộ. Bấm tên domain hoặc Xem chi tiết mở cùng một màn hình có thể tải lại từ URL, theo thứ tự Overview → Traffic → Ads.
+3. Traffic trình bày xu hướng, quốc gia và các số liệu hiện có. Ads hiển thị danh sách nhà quảng cáo và gallery từ mẫu Google Ads Transparency, có lọc và mở nguồn quảng cáo.
+4. Kết quả chưa xác minh, dữ liệu chưa tải, lỗi nhà cung cấp và dữ liệu đã lưu có trạng thái riêng. Route mới kiểm tra quyền admin và xử lý quota.
+
+**Plans**:
+
+Wave 1
+- [x] 07-01-PLAN.md — Luồng từ danh sách vào màn chi tiết, quét chính sách và hiển thị Overview (TRF-06, TRF-07, TRF-08)
+
+Wave 2 *(sau Wave 1)*
+- [x] 07-02-PLAN.md — Traffic Analytics và các báo cáo đã có (TRF-09)
+- [x] 07-03-PLAN.md — Ads Intelligence với nhà quảng cáo, bộ lọc và gallery (TRF-10)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phase 6 independent of 3–5)
+Phases 1–5 follow their numeric dependencies. Phase 6 depends on Phase 2. Phase 7 depends on Phase 6.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -179,6 +201,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phase 6 indepe
 | 4. V5.2 Presentation & Brand Alignment | 0/? | Not started | - |
 | 5. Production Readiness | 0/? | Not started | - |
 | 6. Traffic Intelligence Tab (INSERTED) | 2/2 | Complete (manual UAT with live TabAPI key deferred) | 2026-11-14 |
+| 7. Traffic Intelligence Domain Workspace | 3/3 | Executed (live provider UAT pending) | - |
 
 ---
 

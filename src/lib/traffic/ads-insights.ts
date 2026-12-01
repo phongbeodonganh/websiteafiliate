@@ -14,12 +14,63 @@
 import type {
   AdCreativeSample,
   AdsAdvertiserRow,
+  AdsCreative,
+  AdsCreativeStatus,
   AdsNewestCreative,
   AdsOwnerFlag,
 } from "@/types/traffic";
 
 export const ACTIVE_WINDOW_DAYS = 7;
 export const DAY_SECONDS = 86_400;
+
+export function adsAdvertiserKey(id: string, name: string): string {
+  return id ? `id:${id}` : `name:${name}`;
+}
+
+function inSampleWindow(value: number, sampledAt: number, days = ACTIVE_WINDOW_DAYS): boolean {
+  return value >= sampledAt - days * DAY_SECONDS && value <= sampledAt;
+}
+
+export function adsCreativeStatus(lastShown: number | null, sampledAt: number): AdsCreativeStatus {
+  if (lastShown == null || lastShown > sampledAt) return "unknown";
+  return inSampleWindow(lastShown, sampledAt) ? "active" : "older";
+}
+
+export function summarizeCreatives(creatives: readonly AdsCreative[], sampledAt: number) {
+  return {
+    active: creatives.filter((row) => adsCreativeStatus(row.last_shown, sampledAt) === "active").length,
+    recent: creatives.filter((row) => row.first_shown != null && inSampleWindow(row.first_shown, sampledAt)).length,
+  };
+}
+
+export interface AdsCreativeFilters {
+  search: string;
+  format: string;
+  status: AdsCreativeStatus | "";
+  from: string;
+  to: string;
+}
+
+export function filterAdsCreatives(
+  creatives: readonly AdsCreative[],
+  filters: AdsCreativeFilters,
+  sampledAt: number,
+): AdsCreative[] {
+  const search = filters.search.trim().toLowerCase();
+  const from = filters.from ? Date.parse(`${filters.from}T00:00:00Z`) / 1000 : -Infinity;
+  const until = filters.to ? Date.parse(`${filters.to}T00:00:00Z`) / 1000 + DAY_SECONDS : Infinity;
+  return creatives.filter((creative) => {
+    if (filters.format && creative.format !== filters.format) return false;
+    if (filters.status && adsCreativeStatus(creative.last_shown, sampledAt) !== filters.status) return false;
+    if (search && ![creative.ad_creative_id, creative.advertiser_id, creative.advertiser, creative.target_domain]
+      .some((field) => field?.toLowerCase().includes(search))) return false;
+
+    if (!filters.from && !filters.to) return true;
+    const first = creative.first_shown ?? creative.last_shown;
+    const last = creative.last_shown ?? creative.first_shown;
+    return first != null && last != null && from < until && first < until && last >= from;
+  });
+}
 
 const COMPANY_SUFFIXES = new Set([
   "llc",
@@ -101,7 +152,7 @@ export function groupAdvertisers(
 
   for (const creative of creatives) {
     // advertiser_id trống → gom theo tên advertiser.
-    const key = creative.advertiser_id || creative.advertiser;
+    const key = adsAdvertiserKey(creative.advertiser_id, creative.advertiser);
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -117,6 +168,7 @@ export function groupAdvertisers(
       };
       groups.set(key, group);
     }
+    if (!group.name) group.name = creative.advertiser;
     group.creative_count += 1;
     group._creatives.push(creative);
     if (creative.last_shown != null && (group.last_run == null || creative.last_shown > group.last_run)) {
@@ -132,12 +184,13 @@ export function groupAdvertisers(
       name: group.name,
       creative_count: group.creative_count,
       newest_creative: newest,
-      newest_run_days: newest?.first_shown != null && newest.last_shown != null
+      newest_run_days: newest?.first_shown != null && newest.last_shown != null && newest.last_shown >= newest.first_shown
         ? toDays(newest.first_shown, newest.last_shown)
         : null,
       last_run: group.last_run,
       is_active:
-        group.last_run != null && group.last_run >= nowSeconds - activeWindowDays * DAY_SECONDS,
+        group._creatives.some((creative) =>
+          creative.last_shown != null && inSampleWindow(creative.last_shown, nowSeconds, activeWindowDays)),
       owner: resolveOwnerFlag(group.name, domain),
     });
   }

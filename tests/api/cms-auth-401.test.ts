@@ -65,6 +65,7 @@ import { GET as trafficConfigGET, PUT as trafficConfigPUT } from '@/app/api/v1/c
 import { GET as trafficDomainsGET, POST as trafficDomainsPOST } from '@/app/api/v1/cms/traffic/domains/route';
 import { GET as trafficDomainGET, DELETE as trafficDomainDELETE, PATCH as trafficDomainPATCH } from '@/app/api/v1/cms/traffic/domains/[id]/route';
 import { POST as trafficDomainRefreshPOST } from '@/app/api/v1/cms/traffic/domains/[id]/refresh/route';
+import { POST as trafficAffiliatePOST } from '@/app/api/v1/cms/traffic/domains/[id]/affiliate/route';
 import { GET as trafficWhoisGET } from '@/app/api/v1/cms/traffic/whois/route';
 import { GET as trafficWhoisHistoryGET } from '@/app/api/v1/cms/traffic/whois/history/route';
 import { GET as trafficTrustpilotGET } from '@/app/api/v1/cms/traffic/trustpilot/route';
@@ -237,6 +238,7 @@ const ROUTES: RouteEntry[] = [
   { verb: 'DELETE', routeFile: 'src/app/api/v1/cms/traffic/domains/[id]/route.ts', path: '/api/v1/cms/traffic/domains/' + DUMMY_OBJECT_ID, expectedNoAuthStatus: 401, hasParamsArg: true, handler: trafficDomainDELETE },
   { verb: 'PATCH', routeFile: 'src/app/api/v1/cms/traffic/domains/[id]/route.ts', path: '/api/v1/cms/traffic/domains/' + DUMMY_OBJECT_ID, expectedNoAuthStatus: 401, hasParamsArg: true, handler: trafficDomainPATCH },
   { verb: 'POST', routeFile: 'src/app/api/v1/cms/traffic/domains/[id]/refresh/route.ts', path: '/api/v1/cms/traffic/domains/' + DUMMY_OBJECT_ID + '/refresh', expectedNoAuthStatus: 401, hasParamsArg: true, handler: trafficDomainRefreshPOST },
+  { verb: 'POST', routeFile: 'src/app/api/v1/cms/traffic/domains/[id]/affiliate/route.ts', path: '/api/v1/cms/traffic/domains/' + DUMMY_OBJECT_ID + '/affiliate', expectedNoAuthStatus: 401, hasParamsArg: true, handler: trafficAffiliatePOST },
 
   // traffic provider panels (whois/trustpilot/referring-sites/seranking/ads): separated admin guard, 401 on missing token
   { verb: 'GET', routeFile: 'src/app/api/v1/cms/traffic/whois/route.ts', path: '/api/v1/cms/traffic/whois', expectedNoAuthStatus: 401, hasParamsArg: false, handler: trafficWhoisGET },

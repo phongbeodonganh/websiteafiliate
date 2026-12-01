@@ -1,7 +1,6 @@
 // Google Ads Transparency (SerpApi) — single-call payload.
 // One GET per domain (num=100, no pagination, no advertiser/detail calls).
-// The server groups ad_creatives by advertiser before returning, so the client
-// renders aggregates instead of raw creatives.
+// The server returns normalized creatives alongside advertiser aggregates.
 
 /** One raw creative sample entry from ad_creatives[] (Unix seconds, UTC). */
 export interface AdCreativeSample {
@@ -10,6 +9,17 @@ export interface AdCreativeSample {
   first_shown: number | null;
   last_shown: number | null;
 }
+
+/** Safe, displayable fields from one creative. Missing metadata is omitted. */
+export interface AdsCreative extends AdCreativeSample {
+  ad_creative_id?: string;
+  format?: string;
+  target_domain?: string;
+  thumbnail?: string;
+  details_link?: string;
+}
+
+export type AdsCreativeStatus = "active" | "older" | "unknown";
 
 /** Newest creative of an advertiser, used for the "creative mới nhất" line. */
 export interface AdsNewestCreative {
@@ -33,13 +43,16 @@ export interface AdsAdvertiserRow {
 
 export interface AdsResponse {
   domain: string;
+  /** UTC Unix seconds. Shared by cached counters and the gallery. */
+  sampled_at: number;
   /** Rounded total from search_information.total_results — display as "khoảng". */
   total_results: number | null;
-  /** Number of creatives actually received (may be < num). */
+  /** Number of distinct creatives in the sample (may be < num). */
   sample_size: number;
   advertiser_total: number;
   advertiser_active: number;
   external_active: number;
   /** Sorted: active first, then last_run desc. */
   advertisers: AdsAdvertiserRow[];
+  creatives: AdsCreative[];
 }

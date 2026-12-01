@@ -1,11 +1,10 @@
 ﻿'use client';
 
-// SE Ranking panel — hai nút tải riêng biệt (mỗi nút tốn credits):
+// SE Ranking tải dữ liệu theo tab khi người dùng bấm nút (mỗi lần tốn credits):
 //  - GET /api/v1/cms/traffic/seranking/ads?domain=          (mẫu quảng cáo)
 //  - GET /api/v1/cms/traffic/seranking/competitors?domain=  (đối thủ quảng cáo)
 // Cả hai trả soft slice { data, error } HTTP-200 — UI phải check .error trước
-// khi render. Panel bắt đầu thu gọn; mở header chỉ hiển thị 2 nút tải — dữ liệu
-// chỉ về khi người dùng bấm nút (credit-conscious, never auto-fetch).
+// khi render. Mở phần SE Ranking để hiện nút tải tương ứng.
 
 import { useState } from 'react';
 import { formatNumber } from '@/lib/traffic/format';
@@ -21,30 +20,28 @@ import { PanelCard, PanelEmpty, PanelError, PanelLoading, PanelMissingKey } from
 interface SerankingPanelProps {
   domain: string;
   missingKey: boolean;
+  view: 'ads' | 'competitors';
 }
 
 const BLOCK_LABELS: Record<string, string> = { top: 'Trên cùng', bottom: 'Cuối trang' };
 
 type SubLoad = 'idle' | 'loading' | 'error' | 'ready' | 'empty';
 
-export default function SerankingPanel({ domain, missingKey }: SerankingPanelProps) {
+export default function SerankingPanel({ domain, missingKey, view }: SerankingPanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const isAds = view === 'ads';
 
   return (
     <PanelCard
-      title="SE Ranking"
-      description="Mẫu quảng cáo Google và đối thủ cạnh tranh theo cơ sở dữ liệu us — mỗi lần tải tốn credits."
-      badge="SE Ranking"
+      title={isAds ? 'Quảng cáo từ SE Ranking' : 'Đối thủ quảng cáo từ SE Ranking'}
+      description="Dữ liệu thị trường Mỹ. Mỗi lần tải dùng credit SE Ranking."
       expanded={expanded}
       onToggle={() => setExpanded((value) => !value)}
     >
       {missingKey ? (
         <PanelMissingKey />
       ) : (
-        <div className="grid gap-5 xl:grid-cols-2">
-          <AdsSection domain={domain} />
-          <CompetitorsSection domain={domain} />
-        </div>
+        isAds ? <AdsSection domain={domain} /> : <CompetitorsSection domain={domain} />
       )}
     </PanelCard>
   );

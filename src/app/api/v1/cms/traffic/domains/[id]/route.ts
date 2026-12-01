@@ -3,14 +3,14 @@ import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongodb';
 import { TrafficDomainModel } from '@/lib/db/models';
 import { getAuthUser } from '@/lib/auth';
+import { summarizeAffiliatePolicy } from '@/types/traffic/affiliate-policy';
 
 export const runtime = 'nodejs';
 
 const WORK_STATUSES = ['chua_xet', 'dang_xet', 'chon', 'loai'] as const;
 const WORK_NOTE_MAX_LENGTH = 500;
 
-// Serves the stored report only — zero upstream calls; the detail modal reads
-// whatever the last add&run / refresh persisted.
+// The workspace reads the last saved reports without calling either provider.
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getAuthUser(req);
   if (!user) {
@@ -41,6 +41,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         id: row._id.toString(),
         domain: row.domain,
         report: row.report,
+        affiliatePolicy: row.affiliatePolicy ?? null,
+        affiliateSummary: summarizeAffiliatePolicy(row.affiliatePolicy ?? null),
         lastFetchedAt: row.lastFetchedAt,
         lastError: row.lastError,
         updatedAt: row.updatedAt,

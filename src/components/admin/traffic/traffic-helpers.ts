@@ -10,8 +10,8 @@
 //   would replace them with its English status-mapped copy.
 
 import type { MonthlyVisit, TrafficResponse } from '@/types/traffic';
+import type { AffiliatePolicySnapshot, AffiliatePolicySummary } from '@/types/traffic/affiliate-policy';
 import {
-  computePreliminaryScore,
   getMarketShare,
   isEmptyTrafficReport,
   trendFromMonthly,
@@ -43,6 +43,41 @@ export interface TrafficRow {
   updatedAt?: string | null;
   workStatus?: WorkStatus;
   workNote?: string;
+  affiliateSummary?: AffiliatePolicySummary | null;
+}
+
+export interface TrafficDomainRecord extends TrafficRow {
+  affiliatePolicy: AffiliatePolicySnapshot | null;
+}
+
+export interface AffiliateScanData {
+  id: string;
+  affiliatePolicy: AffiliatePolicySnapshot;
+  affiliateSummary: AffiliatePolicySummary;
+}
+
+export interface AffiliateScanState {
+  pending: boolean;
+  error: string | null;
+  result?: AffiliateScanData;
+}
+
+export type TrafficWorkspaceView = 'overview' | 'traffic' | 'ads';
+
+export function trafficWorkspaceView(value: string | null): TrafficWorkspaceView {
+  return value === 'traffic' || value === 'ads' ? value : 'overview';
+}
+
+export function trafficWorkspaceHref(id: string, view: TrafficWorkspaceView = 'overview'): string {
+  const query = new URLSearchParams({ tab: 'traffic', domainId: id, view });
+  return `/admin?${query}`;
+}
+
+export function affiliateListText(summary: AffiliatePolicySummary | null | undefined, field: 'category' | 'paymentMethod'): string {
+  if (!summary) return 'Chưa quét';
+  const { status, text } = summary[field];
+  if (status === 'unknown') return 'Chưa xác minh';
+  return status === 'conflicting' ? `Nguồn mâu thuẫn · ${text.join(' · ')}` : text.join(' · ');
 }
 
 export type TrafficConfigKey =
@@ -75,7 +110,7 @@ const FALLBACK_ERROR_MESSAGE = 'Không thể thực hiện thao tác này.';
 
 export async function trafficFetch<T>(
   path: string,
-  init: { method?: string; body?: unknown } = {}
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<TrafficApiResult<T>> {
   let token: string | null = null;
   try {
@@ -94,6 +129,7 @@ export async function trafficFetch<T>(
       method: init.method ?? 'GET',
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: init.signal,
     });
   } catch {
     return { ok: false, status: 0, message: NETWORK_ERROR_MESSAGE, code: null };
@@ -151,7 +187,6 @@ export type TrafficSortKey =
   | 'pages_per_visit'
   | 'market_share'
   | 'external_ads'
-  | 'score'
   | 'trend'
   | 'updated';
 
@@ -180,8 +215,6 @@ function sortMetric(
       return getMarketShare(row.report);
     case 'external_ads':
       return externalAds?.[row.domain] ?? null;
-    case 'score':
-      return computePreliminaryScore(row.report).score;
     case 'trend':
       return trendFromMonthly(row.report?.monthly_visits);
     case 'updated': {
@@ -310,4 +343,15 @@ export function upsertRow(rows: TrafficRow[], row: TrafficRow): TrafficRow[] {
   const next = [...rows];
   next[index] = { ...next[index], ...row };
   return next;
+}
+
+/** A delayed refresh can only update the report of the original tracked row. */
+export function applyTrafficRefresh(rows: TrafficRow[], update: TrafficRow): TrafficRow[] {
+  const current = rows.find((row) => row.id === update.id);
+  if (!current || (current.lastFetchedAt && (!update.lastFetchedAt || update.lastFetchedAt < current.lastFetchedAt))) {
+    return rows;
+  }
+  return rows.map((row) => row.id === update.id
+    ? { ...row, report: update.report, lastFetchedAt: update.lastFetchedAt, lastError: update.lastError }
+    : row);
 }

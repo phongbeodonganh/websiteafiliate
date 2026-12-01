@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVE_WINDOW_DAYS,
+  adsAdvertiserKey,
+  adsCreativeStatus,
   domainBrandKey,
+  filterAdsCreatives,
   groupAdvertisers,
   resolveOwnerFlag,
   summarizeAdvertisers,
+  summarizeCreatives,
   warnIfCreativeOrderUnexpected,
+  type AdsCreativeFilters,
 } from "@/lib/traffic/ads-insights";
-import type { AdCreativeSample } from "@/types/traffic";
+import type { AdCreativeSample, AdsCreative } from "@/types/traffic";
 
 const NOW_SECONDS = 1_700_000_000; // 2023-11-14T22:13:20Z
 const DAY = 86_400;
@@ -20,6 +25,52 @@ function creative(
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("Ads sample metrics and local filters", () => {
+  const sampledAt = Date.UTC(2026, 11, 2, 12) / 1000;
+  const start = sampledAt - 7 * DAY;
+  const emptyFilters: AdsCreativeFilters = { search: "", format: "", status: "", from: "", to: "" };
+  const rows: AdsCreative[] = [
+    {
+      advertiser_id: "AR1", advertiser: "Acme Inc.", ad_creative_id: "CR1", format: "image",
+      target_domain: "store.example.com", first_shown: start, last_shown: sampledAt,
+    },
+    {
+      advertiser_id: "AR1", advertiser: "Acme Inc.", ad_creative_id: "CR2", format: "text",
+      first_shown: start - DAY, last_shown: start - 1,
+    },
+    {
+      advertiser_id: "AR2", advertiser: "Example Partner", ad_creative_id: "CR3", format: "image",
+      first_shown: null, last_shown: start,
+    },
+    {
+      advertiser_id: "", advertiser: "AR1", format: "image", first_shown: null, last_shown: null,
+    },
+  ];
+
+  it("shares the inclusive seven-day sample window across creative and advertiser counts", () => {
+    expect(summarizeCreatives(rows, sampledAt)).toEqual({ active: 2, recent: 1 });
+    expect(adsCreativeStatus(start, sampledAt)).toBe("active");
+    expect(adsCreativeStatus(start - 1, sampledAt)).toBe("older");
+    expect(adsCreativeStatus(sampledAt + 1, sampledAt)).toBe("unknown");
+    expect(adsCreativeStatus(null, sampledAt)).toBe("unknown");
+    expect(groupAdvertisers(rows, "acme.com", sampledAt).filter((row) => row.is_active)).toHaveLength(2);
+    expect(adsAdvertiserKey("AR1", "")).not.toBe(adsAdvertiserKey("", "AR1"));
+  });
+
+  it("combines case-insensitive search, format, status and overlapping UTC dates", () => {
+    expect(filterAdsCreatives(rows, { ...emptyFilters, search: " cr1 " }, sampledAt)).toEqual([rows[0]]);
+    expect(filterAdsCreatives(rows, { ...emptyFilters, search: "acme" }, sampledAt)).toEqual(rows.slice(0, 2));
+    expect(filterAdsCreatives(rows, {
+      search: "STORE.EXAMPLE", format: "image", status: "active", from: "2026-11-26", to: "2026-11-27",
+    }, sampledAt)).toEqual([rows[0]]);
+    expect(filterAdsCreatives(rows, {
+      ...emptyFilters, format: "image", from: "2026-11-25", to: "2026-11-25",
+    }, sampledAt)).toEqual([rows[0], rows[2]]);
+    expect(filterAdsCreatives(rows, { ...emptyFilters, status: "unknown" }, sampledAt)).toEqual([rows[3]]);
+    expect(filterAdsCreatives(rows, { ...emptyFilters, from: "2026-11-28", to: "2026-11-26" }, sampledAt)).toEqual([]);
+  });
 });
 
 describe("resolveOwnerFlag — brand match giữa advertiser và domain", () => {

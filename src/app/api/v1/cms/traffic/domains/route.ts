@@ -5,6 +5,7 @@ import { getAuthUser } from '@/lib/auth';
 import { DomainValidationError, normalizeDomain } from '@/lib/traffic/domain';
 import { resolveTrafficCredentials } from '@/lib/traffic/credentials';
 import { getTraffic, TrafficApiError } from '@/lib/traffic/tabapi';
+import { summarizeAffiliatePolicy } from '@/types/traffic/affiliate-policy';
 
 export const runtime = 'nodejs';
 
@@ -64,6 +65,7 @@ export async function POST(req: Request) {
         id: row._id.toString(),
         domain: row.domain,
         report: row.report,
+        affiliateSummary: summarizeAffiliatePolicy(row.affiliatePolicy ?? null),
         lastFetchedAt: row.lastFetchedAt,
         workStatus: row.workStatus,
         workNote: row.workNote,
@@ -108,6 +110,7 @@ export async function GET(req: Request) {
         id: row._id.toString(),
         domain: row.domain,
         report: row.report,
+        affiliateSummary: summarizeAffiliatePolicy(row.affiliatePolicy ?? null),
         lastFetchedAt: row.lastFetchedAt,
         lastError: row.lastError,
         updatedAt: row.updatedAt,

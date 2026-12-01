@@ -5,19 +5,19 @@
 //
 // Nguyên tắc: KHÔNG gọi API nào để dựng bảng — mọi số liệu lấy từ report đã
 // lưu (TabAPI), kết quả Ads/Backlink người dùng đã tải trong phiên (localStorage
-// qua module-loads), còn cột affiliate chỉ là schema chờ Phần B.
+// qua module-loads) và bản tóm tắt chính sách affiliate đã lưu.
 //
 // Cấu trúc cột định nghĩa MỘT LẦN trong COLUMNS và dùng chung cho thead/tbody/
 // CSV — header và body không thể lệch nhau từng cột (lỗi cũ của bảng).
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import Link from 'next/link';
 import {
   ChevronDown,
   ChevronUp,
   Download,
   Eye,
-  Info,
   Loader2,
   Plus,
   RefreshCw,
@@ -38,24 +38,23 @@ import {
 } from '@/lib/traffic/format';
 import {
   buildCsv,
-  computePreliminaryScore,
   computeTrafficMix,
   FLAT_TREND_EPSILON,
-  formatAffiliateCell,
   getMarketShare,
   isEmptyTrafficReport,
   parseDomainList,
-  scoreMethodology,
   type TrafficMix,
   type TrafficMixKey,
 } from '@/lib/traffic/table-insights';
-import type { MonthlyVisit, TrafficResponse } from '@/types/traffic';
+import type { MonthlyVisit } from '@/types/traffic';
 import {
+  affiliateListText,
   filterRows,
   formatRelativeTime,
   momTrend,
   sortRows,
   trafficFetch,
+  trafficWorkspaceHref,
   WORK_STATUSES,
   WORK_STATUS_LABELS,
   type SortDir,
@@ -68,11 +67,10 @@ import { getModuleLoads, type ModuleLoadRecord, type ScreenModule } from './modu
 interface TrafficDomainsTableProps {
   rows: TrafficRow[];
   loading: boolean;
-  onAdded: (row: TrafficRow) => void;
+  onAdded: (row: TrafficRow, scanPolicy?: boolean) => void;
   onRefreshed: (row: TrafficRow) => void;
   onDeleted: (id: string) => void;
   onRowUpdated: (row: TrafficRow) => void;
-  onOpenDetail: (row: TrafficRow) => void;
   onToast: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -83,6 +81,7 @@ interface AddRunResponse {
     domain: string;
     report: TrafficRow['report'];
     lastFetchedAt: string | null;
+    affiliateSummary?: TrafficRow['affiliateSummary'];
   };
 }
 
@@ -111,8 +110,8 @@ type ColumnKey =
   | 'bounce_rate'
   | 'pages_per_visit'
   | 'external_ads'
-  | 'affiliate'
-  | 'score'
+  | 'category'
+  | 'paymentMethod'
   | 'updated'
   | 'actions';
 
@@ -134,8 +133,8 @@ const COLUMNS: ColumnDef[] = [
   { key: 'bounce_rate', label: 'Bounce rate', optional: true, sortable: true },
   { key: 'pages_per_visit', label: 'Trang/phiên', optional: true, sortable: true },
   { key: 'external_ads', label: 'Đối thủ quảng cáo', sortable: true },
-  { key: 'affiliate', label: 'Chương trình affiliate' },
-  { key: 'score', label: 'Điểm sơ bộ', sortable: true },
+  { key: 'category', label: 'Category' },
+  { key: 'paymentMethod', label: 'Payment Method' },
   { key: 'updated', label: 'Cập nhật', sortable: true },
   { key: 'actions', label: 'Hành động' },
 ];
@@ -240,29 +239,40 @@ function DomainFavicon({ domain }: { domain: string }) {
 function ModuleDots({
   trafficLoaded,
   trafficLoadedAt,
+  affiliateSummary,
   loads,
 }: {
   trafficLoaded: boolean;
   trafficLoadedAt: string | null;
+  affiliateSummary: TrafficRow['affiliateSummary'];
   loads: Partial<Record<ScreenModule, ModuleLoadRecord>>;
 }) {
   return (
     <div className="mt-1 flex items-center gap-1" aria-hidden="true">
       {MODULE_DOT_META.map((meta) => {
+        if (meta.key === 'affiliate') {
+          const status = !affiliateSummary ? 'chưa quét'
+            : affiliateSummary.programConflicting ? 'nguồn mâu thuẫn'
+            : affiliateSummary.program === 'unknown' ? 'chưa xác minh'
+            : affiliateSummary.program === 'yes' ? 'có chương trình'
+            : 'không có chương trình';
+          return (
+            <span
+              key={meta.key}
+              title={`Affiliate: ${status}${affiliateSummary ? ` · ${formatDateTime(affiliateSummary.scannedAt)}` : ''}`}
+              className={`h-1.5 w-1.5 rounded-full ${affiliateSummary ? meta.color : 'bg-slate-700'}`}
+            />
+          );
+        }
         const lit = meta.key === 'traffic' ? trafficLoaded : loads[meta.key] != null;
-        const time =
-          meta.key === 'traffic'
-            ? trafficLoaded && trafficLoadedAt
-              ? Date.parse(trafficLoadedAt)
-              : null
-            : loads[meta.key]?.loadedAt ?? null;
+        const time = meta.key === 'traffic' ? Date.parse(trafficLoadedAt ?? '') : loads[meta.key]?.loadedAt;
         return (
           <span
             key={meta.key}
             title={
               lit && time && Number.isFinite(time)
                 ? `${meta.label}: đã tải ${formatDateTime(new Date(time).toISOString())}`
-                : `${meta.label}: ${meta.key === 'affiliate' ? 'chờ Phần B' : 'chưa tải'}`
+                : `${meta.label}: chưa tải`
             }
             className={`h-1.5 w-1.5 rounded-full ${lit ? meta.color : 'bg-slate-700'}`}
           />
@@ -318,44 +328,6 @@ function MixBar({ mix }: { mix: TrafficMix }) {
         return <div key={segment.key} className={segment.color} style={{ width: `${value * 100}%` }} />;
       })}
     </div>
-  );
-}
-
-/** Chú thích cách tính Điểm sơ bộ — hover icon ⓘ ở tiêu đề cột. */
-function ScoreMethodologyHint() {
-  return (
-    <span className="relative inline-flex items-center group/method" title="Cách tính Điểm sơ bộ">
-      <Info size={12} className="text-slate-500 group-hover/method:text-amber-400" />
-      <span className="pointer-events-none absolute right-0 top-full z-30 mt-1 hidden w-80 rounded-xl border border-slate-700 bg-slate-900 p-3 text-left text-[11px] font-normal normal-case tracking-normal leading-relaxed text-slate-300 shadow-xl group-hover/method:block">
-        <span className="mb-1 block font-bold text-white">Cách tính Điểm sơ bộ (0–100)</span>
-        {scoreMethodology().map((line) => (
-          <span key={line} className="block">
-            • {line}
-          </span>
-        ))}
-      </span>
-    </span>
-  );
-}
-
-function ScoreCell({ report }: { report: TrafficResponse | null }) {  const result = computePreliminaryScore(report);
-  if (result.score == null) return <span className="text-slate-600">—</span>;
-  const tooltip = [
-    'Điểm sơ bộ (heuristic 0–100, không phải số liệu đo được):',
-    ...result.components.map((component) =>
-      component.available
-        ? `• ${component.label}: ${Math.round(component.earned)}/${component.maxPoints} điểm — ${component.detail}`
-        : `• ${component.label}: thiếu dữ liệu (${component.detail})`
-    ),
-    result.insufficient
-      ? 'Chưa đủ dữ liệu: thiếu quá 1 thành phần — điểm đã chuẩn hóa về thang 100.'
-      : 'Chuẩn hóa trên các thành phần có dữ liệu.',
-  ].join('\n');
-  return (
-    <span className={result.insufficient ? 'font-semibold text-amber-300' : 'font-semibold text-white'} title={tooltip}>
-      {result.score}
-      {result.insufficient && <span className="ml-0.5 text-amber-400">*</span>}
-    </span>
   );
 }
 
@@ -460,7 +432,6 @@ export default function TrafficDomainsTable({
   onRefreshed,
   onDeleted,
   onRowUpdated,
-  onOpenDetail,
   onToast,
 }: TrafficDomainsTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -470,7 +441,7 @@ export default function TrafficDomainsTable({
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [patchingId, setPatchingId] = useState<string | null>(null);
-  const [sortKey, setSortKey] = useState<TrafficSortKey>('score');
+  const [sortKey, setSortKey] = useState<TrafficSortKey>('updated');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState<QuickFilters>(EMPTY_FILTERS);
@@ -566,7 +537,7 @@ export default function TrafficDomainsTable({
 
     const invalidNote = invalid.length ? ` Bỏ qua ${invalid.length} mục không hợp lệ: ${invalid.join(', ')}.` : '';
     const confirmed = await dialog.confirm(
-      `Sẽ thêm & chạy ${valid.length} domain (${valid.length} lượt gọi TabAPI).${invalidNote} Tiếp tục?`,
+      `Sẽ thêm & chạy ${valid.length} domain (${valid.length} lượt gọi TabAPI).${valid.length === 1 ? ' Chính sách affiliate sẽ được quét sau khi lưu.' : ''}${invalidNote} Tiếp tục?`,
       { title: 'Thêm & chạy', confirmLabel: 'Chạy' }
     );
     if (!confirmed) {
@@ -582,7 +553,7 @@ export default function TrafficDomainsTable({
         body: { domain },
       });
       if (result.ok && result.data?.status === 'success') {
-        onAdded({ ...result.data.data, lastError: null, updatedAt: null });
+        onAdded({ ...result.data.data, lastError: null, updatedAt: null }, valid.length === 1);
         okCount += 1;
       } else {
         failures.push(`${domain}: ${result.ok ? 'lỗi không rõ' : result.message}`);
@@ -603,7 +574,7 @@ export default function TrafficDomainsTable({
       { method: 'POST' }
     );
     if (result.ok && result.data?.status === 'success') {
-      onRefreshed({ ...result.data.data, lastError: null, updatedAt: null, workStatus: row.workStatus, workNote: row.workNote });
+      onRefreshed({ ...result.data.data, lastError: null });
       onToast('success', 'Đã làm mới dữ liệu domain');
     } else {
       onToast('error', result.ok ? 'Không thể làm mới domain lúc này.' : result.message);
@@ -681,14 +652,14 @@ export default function TrafficDomainsTable({
         return overview?.pages_per_visit == null ? '' : overview.pages_per_visit.toFixed(2);
       case 'external_ads':
         return externalAds[row.domain] != null ? String(externalAds[row.domain]) : '';
-      case 'affiliate':
-        return 'Chưa quét';
-      case 'score': {
-        const score = computePreliminaryScore(row.report).score;
-        return score == null ? '' : String(score);
+      case 'category':
+      case 'paymentMethod': {
+        // Spreadsheet applications can execute formulas in quoted CSV cells.
+        const text = affiliateListText(row.affiliateSummary, key);
+        return /^[=+\-@＝＋－＠]/.test(text) ? `'${text}` : text;
       }
       case 'updated':
-        return row.lastFetchedAt ?? row.updatedAt ?? '';
+        return row.lastFetchedAt ?? '';
       case 'actions':
         return '';
     }
@@ -724,7 +695,9 @@ export default function TrafficDomainsTable({
           <>
             <div className="flex items-center gap-2">
               <DomainFavicon domain={row.domain} />
-              <span className="truncate">{row.domain}</span>
+              <Link href={trafficWorkspaceHref(row.id)} prefetch={false} className="truncate underline-offset-4 hover:text-amber-300 hover:underline">
+                {row.domain}
+              </Link>
             </div>
             {row.lastError && (
               <span className="block text-[11px] text-rose-400/90 mt-0.5" title={row.lastError.message}>
@@ -733,7 +706,8 @@ export default function TrafficDomainsTable({
             )}
             <ModuleDots
               trafficLoaded={row.report != null}
-              trafficLoadedAt={row.lastFetchedAt ?? row.updatedAt ?? null}
+              trafficLoadedAt={row.lastFetchedAt}
+              affiliateSummary={row.affiliateSummary}
               loads={moduleLoads[row.domain] ?? {}}
             />
           </>
@@ -782,17 +756,18 @@ export default function TrafficDomainsTable({
           </span>
         );
       }
-      case 'affiliate':
-        return <span className="text-slate-600">{formatAffiliateCell(null)}</span>;
-      case 'score':
-        return empty ? <NoDataCell /> : <ScoreCell report={row.report} />;
+      case 'category':
+      case 'paymentMethod': {
+        const text = affiliateListText(row.affiliateSummary, key);
+        return <span className="block max-w-56 truncate text-slate-300" title={text}>{text}</span>;
+      }
       case 'updated':
         return (
           <span
             className="text-slate-500 text-xs whitespace-nowrap"
             title={row.lastFetchedAt ? formatDateTime(row.lastFetchedAt) : undefined}
           >
-            <span suppressHydrationWarning>{formatRelativeTime(row.lastFetchedAt ?? row.updatedAt ?? null)}</span>
+            <span suppressHydrationWarning>{formatRelativeTime(row.lastFetchedAt)}</span>
           </span>
         );
       case 'actions':
@@ -804,16 +779,15 @@ export default function TrafficDomainsTable({
               onStatusChange={(status) => void patchWork(row, { workStatus: status })}
               onNoteChange={() => void handleNoteChange(row)}
             />
-            <button
-              type="button"
-              onClick={() => onOpenDetail(row)}
-              disabled={busy}
+            <Link
+              href={trafficWorkspaceHref(row.id)}
+              prefetch={false}
               title="Chi tiết"
               aria-label={`Xem chi tiết ${row.domain}`}
-              className="p-2 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-amber-400/10 disabled:opacity-40 transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-amber-400/10 transition-colors"
             >
               <Eye size={15} />
-            </button>
+            </Link>
             <button
               type="button"
               onClick={() => void handleRefresh(row)}
@@ -840,7 +814,7 @@ export default function TrafficDomainsTable({
   }
 
   const alignClass = (key: ColumnKey) =>
-    key === 'domain' ? 'text-left' : key === 'actions' ? 'text-right' : 'text-right';
+    key === 'domain' || key === 'category' || key === 'paymentMethod' ? 'text-left' : 'text-right';
 
   return (
     <div className="space-y-4">
@@ -1038,7 +1012,6 @@ export default function TrafficDomainsTable({
                         }`}
                       >
                         {column.label}
-                        {column.key === 'score' && <ScoreMethodologyHint />}
                         {isSorted(column.key as TrafficSortKey) ? (
                           sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />
                         ) : null}
@@ -1094,7 +1067,7 @@ export default function TrafficDomainsTable({
         <TrafficImportModal
           existingDomains={existingDomainSet}
           onClose={() => setShowImportModal(false)}
-          onSuccessRow={onAdded}
+          onSuccessRow={(row) => onAdded(row)}
           onToast={onToast}
         />
       )}

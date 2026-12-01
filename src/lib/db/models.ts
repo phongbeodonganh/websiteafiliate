@@ -2,6 +2,7 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 import { parseCommissionRate, parseCookieDays } from '@/lib/utils';
 import { ARTICLE_CONTENT_TYPES, type ArticleContentType } from '@/lib/article-content-types';
 import { normalizeAffiliateUrl } from '@/lib/affiliate-url';
+import type { AffiliatePolicySnapshot } from '@/types/traffic/affiliate-policy';
 
 // 1. User
 export interface IUser extends Document {
@@ -381,6 +382,8 @@ const InsightsCacheSchema = new Schema<IInsightsCache>({
 export interface ITrafficDomain extends Document {
   domain: string;
   report: unknown;
+  affiliatePolicy?: AffiliatePolicySnapshot | null;
+  affiliateScanRevision?: number;
   lastFetchedAt: Date | null;
   lastError: { code: string; message: string } | null;
   // Screening workflow (A6): Chưa xét / Đang xét / Chọn / Loại + short note.
@@ -394,6 +397,8 @@ const TrafficDomainSchema = new Schema<ITrafficDomain>(
   {
     domain: { type: String, required: true, lowercase: true, trim: true, unique: true },
     report: { type: Schema.Types.Mixed },
+    affiliatePolicy: { type: Schema.Types.Mixed, default: null },
+    affiliateScanRevision: { type: Number, default: 0 },
     lastFetchedAt: { type: Date, default: null },
     lastError: {
       type: new Schema(

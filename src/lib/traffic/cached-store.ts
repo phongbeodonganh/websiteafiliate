@@ -5,6 +5,7 @@ export interface CachedStoreOptions {
   ttlMs?: number;
   maxEntries?: number;
   now?: () => number;
+  keepOnRefreshFailure?: boolean;
 }
 
 export interface CachedStore<T> {
@@ -56,7 +57,7 @@ export function createCachedStore<T>(options: CachedStoreOptions = {}): CachedSt
   }
 
   async function refresh(key: string, load: () => Promise<T>): Promise<T> {
-    entries.delete(key);
+    if (!options.keepOnRefreshFailure) entries.delete(key);
 
     const existing = inFlight.get(key);
     if (existing) return existing;

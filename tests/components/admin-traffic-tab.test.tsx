@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  applyTrafficRefresh,
   derivePanelPhase,
   filterRows,
   formatRelativeTime,
@@ -159,6 +160,19 @@ describe('Task 1 — TrafficSettingsCard contract (TRF-01)', () => {
 });
 
 describe('Task 2 — traffic list helpers (TRF-02, TRF-04)', () => {
+  it('rejects refreshes for a deleted row or an older report and preserves current notes', () => {
+    const original: TrafficRow = {
+      id: 'original', domain: 'example.com', report: null, lastError: null,
+      lastFetchedAt: '2026-11-25T09:00:00.000Z', workNote: 'Current note',
+    };
+    const late = { ...original, lastFetchedAt: '2026-11-24T09:00:00.000Z', workNote: 'Old note' };
+    expect(applyTrafficRefresh([], late)).toEqual([]);
+    expect(applyTrafficRefresh([{ ...original, id: 'replacement' }], late)).toEqual([{ ...original, id: 'replacement' }]);
+    expect(applyTrafficRefresh([original], late)).toEqual([original]);
+    expect(applyTrafficRefresh([original], { ...late, lastFetchedAt: '2026-11-26T09:00:00.000Z' }))
+      .toEqual([{ ...original, lastFetchedAt: '2026-11-26T09:00:00.000Z' }]);
+  });
+
   const row = (
     id: string,
     domain: string,
@@ -298,8 +312,8 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
       'Thị trường chính',
       'Cơ cấu traffic',
       'Đối thủ quảng cáo',
-      'Chương trình affiliate',
-      'Điểm sơ bộ',
+      'Category',
+      'Payment Method',
       'Cập nhật',
       'Hành động',
       // Ẩn mặc định, bật qua "Chọn cột"
@@ -329,9 +343,9 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
     expect(source.indexOf('formatNumber(overview.visits)')).toBeGreaterThan(-1);
   });
 
-  it('search + quick filters + sort chain; default sort is score desc with no-data rows last (A5)', () => {
+  it('search + quick filters + sort chain; default sort is update time descending', () => {
     expect(source.indexOf('filterRows(rows, searchQuery)')).toBeGreaterThan(-1);
-    expect(source.indexOf("useState<TrafficSortKey>('score')")).toBeGreaterThan(-1);
+    expect(source.indexOf("useState<TrafficSortKey>('updated')")).toBeGreaterThan(-1);
     expect(source.indexOf('sortRows(filteredRows, sortKey, sortDir, externalAds)')).toBeGreaterThan(-1);
     expect(source.indexOf('function toggleSort(key: TrafficSortKey)')).toBeGreaterThan(-1);
     expect(source.indexOf('aria-sort=')).toBeGreaterThan(-1);
@@ -369,17 +383,13 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
     expect(source.indexOf('externalAds')).toBeGreaterThan(-1);
   });
 
-  it('score cell, sparkline trend and stacked mix bar render from stored data only', () => {
-    expect(source.indexOf('computePreliminaryScore')).toBeGreaterThan(-1);
-    expect(source.indexOf('Điểm sơ bộ')).toBeGreaterThan(-1);
+  it('retains stored traffic signals and replaces scoring with saved affiliate fields', () => {
+    expect(source).not.toContain('Điểm sơ bộ');
+    expect(source).toContain('affiliateListText(row.affiliateSummary, key)');
     expect(source.indexOf('computeTrafficMix')).toBeGreaterThan(-1);
     expect(source.indexOf('Sparkline')).toBeGreaterThan(-1);
     expect(source.indexOf('isEmptyTrafficReport')).toBeGreaterThan(-1);
     expect(source.indexOf('Không có dữ liệu')).toBeGreaterThan(-1);
-    // Phương pháp tính điểm hiển thị ngay trên tiêu đề cột (icon ⓘ) — không
-    // chỉ trong tooltip từng ô, sinh từ config để không lệch trọng số.
-    expect(source.indexOf('ScoreMethodologyHint')).toBeGreaterThan(-1);
-    expect(source.indexOf('scoreMethodology()')).toBeGreaterThan(-1);
   });
 
   it('work-status badge explains the four statuses on hover (A6)', () => {
@@ -419,81 +429,40 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
   });
 });
 
-describe('Task 3 — TrafficDetailModal core report contract (TRF-05)', () => {
-  const source = readSource('src/components/admin/traffic/TrafficDetailModal.tsx');
+describe('Phase 7 — reloadable domain workspace (TRF-06, TRF-08)', () => {
+  const workspace = readSource('src/components/admin/traffic/TrafficDomainDetail.tsx');
+  const list = readSource('src/components/admin/traffic/TrafficDomainsTable.tsx');
+  const admin = readSource('src/app/admin/page.tsx');
+  const overview = readSource('src/components/admin/traffic/panels/AffiliateOverview.tsx');
 
-  it('opens from the table row and loads the stored report from GET /domains/[id] (no refresh on open)', () => {
-    const page = readSource('src/app/admin/page.tsx');
-    expect(page.indexOf('<TrafficDetailModal')).toBeGreaterThan(-1);
-    expect(source.indexOf('`/api/v1/cms/traffic/domains/${row.id}`')).toBeGreaterThan(-1);
-    // No refresh call on mount — only the explicit Làm mới handler POSTs.
-    const refreshIdx = source.indexOf('/refresh`');
-    const loadIdx = source.indexOf('const loadStored');
-    expect(refreshIdx).toBeGreaterThan(loadIdx);
+  it('links both list actions to the same domain workspace and reads its state from the URL', () => {
+    expect(list.match(/href=\{trafficWorkspaceHref\(row\.id\)\}/g)).toHaveLength(2);
+    expect(admin).toContain("searchParams.get('domainId')");
+    expect(admin).toContain("searchParams.get('view')");
+    expect(admin).toContain('<TrafficDomainDetail');
+    expect(workspace).toContain('encodeURIComponent(domainId)');
+    expect(workspace).toMatch(/label: 'Overview'[\s\S]*label: 'Traffic'[\s\S]*label: 'Ads'/);
+    expect(workspace).toContain('aria-current={view === id');
   });
 
-  it('renders the 6 core metric cards with Vietnamese labels and em-dash nulls', () => {
-    for (const label of [
-      'Lượt truy cập/tháng',
-      'Hạng toàn cầu',
-      'Hạng quốc gia',
-      'Bounce rate',
-      'Trang/phiên',
-      'Thời gian TB/phiên',
-    ]) {
-      expect(source.indexOf(label)).toBeGreaterThan(-1);
+  it('opens from storage and refreshes only on action', () => {
+    expect(workspace).toContain('signal: controller.signal');
+    const refresh = workspace.slice(workspace.indexOf('async function handleRefresh'));
+    expect(refresh).toContain('/refresh');
+    expect(refresh).toContain("method: 'POST'");
+  });
+
+  it('shows policy fields, citations and the manual scan action in Overview', () => {
+    for (const label of ['Hoa hồng', 'Min Pay', 'Category', 'Payment Method', 'Brand bidding', 'Điều khoản khác']) {
+      expect(overview).toContain(label);
     }
-    expect(source.match(/'—'/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
-  });
-
-  it('renders the 5 remaining core sections with Vietnamese titles', () => {
-    for (const section of ['Lịch sử theo tháng', 'Nguồn traffic', 'Top quốc gia', 'Từ khóa hàng đầu', 'AI referrals']) {
-      expect(source.indexOf(section)).toBeGreaterThan(-1);
-    }
-    // Monthly history computes MoM client-side.
-    expect(source.indexOf('function momChange')).toBeGreaterThan(-1);
-    // Sources cover all 13 channels (SOURCE_LABELS length).
-    expect(source.match(/\['\w+', '[^']+'\]/g)?.length ?? 0).toBe(13);
-  });
-
-  it('the header shows domain + report month + "Dữ liệu ước tính" badge and a working Làm mới button', () => {
-    expect(source.indexOf('Dữ liệu ước tính')).toBeGreaterThan(-1);
-    expect(source.indexOf('formatMonth(overview?.month ?? null)')).toBeGreaterThan(-1);
-    expect(source.indexOf('Làm mới')).toBeGreaterThan(-1);
-    const fnStart = source.indexOf('async function handleRefresh');
-    const fn = source.slice(fnStart, fnStart + 700);
-    expect(fn).toContain('/refresh`');
-    expect(fn).toContain("onToast('success', 'Đã làm mới dữ liệu domain')");
-    expect(fn).toContain('onRefreshed(');
-  });
-
-  it('modal is accessible: dialog role, aria-modal, labelled, ESC + backdrop close', () => {
-    expect(source.indexOf('role="dialog"')).toBeGreaterThan(-1);
-    expect(source.indexOf('aria-modal="true"')).toBeGreaterThan(-1);
-    expect(source.indexOf('aria-labelledby="traffic-detail-title"')).toBeGreaterThan(-1);
-    expect(source.indexOf("event.key === 'Escape'")).toBeGreaterThan(-1);
-    expect(source.indexOf('onClick={onClose}')).toBeGreaterThan(-1);
-  });
-
-  it('never renders raw snake_case labels: display names are Vietnamese', () => {
-    // The section titles must be Vietnamese — the snake_case field names appear
-    // only inside typed source lookups, never as visible header strings.
-    const visibleSnakes = ['monthly_visits', 'traffic_sources', 'top_keywords', 'top_regions', 'ai_traffic'];
-    for (const field of visibleSnakes) {
-      // Allowed only in typed access like `report?.monthly_visits` — never as a
-      // quoted label or title string.
-      expect(source).not.toMatch(new RegExp(`["'>]${field}["'<]`));
-    }
-  });
-
-  it('body scrolls with the admin custom-scrollbar and stacks responsively', () => {
-    expect(source.indexOf('custom-scrollbar')).toBeGreaterThan(-1);
-    expect(source.indexOf('xl:grid-cols-2')).toBeGreaterThan(-1);
-    expect(source.indexOf('grid-cols-2 md:grid-cols-3 xl:grid-cols-6')).toBeGreaterThan(-1);
+    expect(overview).toContain('onClick={onScan}');
+    expect(overview).toContain('href={claim.source.url}');
+    expect(overview).toContain('Chưa xác minh');
   });
 });
 
-describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
+describe('Task 4 — Traffic and Ads panels (TRF-05)', () => {
   const PANELS: Array<[string, string, string]> = [
     ['WhoisPanel', 'src/components/admin/traffic/panels/WhoisPanel.tsx', 'WHOIS_API_KEY'],
     ['TrustpilotPanel', 'src/components/admin/traffic/panels/TrustpilotPanel.tsx', 'TRUSTPILOT_SCRAPER_URL'],
@@ -504,19 +473,19 @@ describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
 
   const readPanel = (file: string) => readSource(file);
 
-  it("the modal hosts a 'Dữ liệu mở rộng' section with all 5 panels and maps each to its env key", () => {
-    const source = readSource('src/components/admin/traffic/TrafficDetailModal.tsx');
+  it('maps extended Traffic and Ads panels to their own provider keys', () => {
+    const workspace = readSource('src/components/admin/traffic/TrafficDomainDetail.tsx');
+    const source = readSource('src/components/admin/traffic/panels/TrafficAnalyticsPanel.tsx');
     expect(source.indexOf('Dữ liệu mở rộng')).toBeGreaterThan(-1);
-    for (const [name] of PANELS) {
-      expect(source.indexOf(`<${name}`)).toBeGreaterThan(-1);
-    }
-    for (const envKey of PANELS.map(([, , key]) => key)) {
-      expect(source.indexOf(`'${envKey}'`)).toBeGreaterThan(-1);
+    for (const [name, , envKey] of PANELS) {
+      const component = name === 'AdsPanel' ? workspace : source;
+      expect(component).toContain(`<${name}`);
+      expect(component).toContain(`'${envKey}'`);
     }
   });
 
-  it('panels load only on user click: every panel fetches from a toggle/click handler, never from an effect', () => {
-    for (const [name, file] of PANELS) {
+  it('credit-based Traffic and SE Ranking panels load on user action', () => {
+    for (const [name, file] of PANELS.filter(([name]) => name !== 'AdsPanel')) {
       const source = readPanel(file);
       // No useEffect at all in the panel body (click-to-load contract).
       expect(source.indexOf('useEffect'), `${name} must not use useEffect`).toBe(-1);
@@ -537,10 +506,10 @@ describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
       // The guard happens BEFORE any data render: setErrorMessage on error path.
       expect(source.indexOf('setErrorMessage(error)'), `${name} routes slice errors to the error state`).toBeGreaterThan(-1);
     }
-    // Hard-error convention (non-2xx envelope): /ads + /ads/detail via trafficFetch.
+    // Google Ads Transparency keeps its hard-error envelope via trafficFetch.
     const ads = readPanel('src/components/admin/traffic/panels/AdsPanel.tsx');
     expect(ads.indexOf('if (!result.ok)')).toBeGreaterThan(-1);
-    expect(ads.indexOf('setErrorMessage(result.message)')).toBeGreaterThan(-1);
+    expect(ads.indexOf('setError({ code: result.code, message: result.message })')).toBeGreaterThan(-1);
     expect(ads).not.toContain('sliceMessage');
   });
 
@@ -582,7 +551,7 @@ describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
     }
   });
 
-  it('AdsPanel uses exactly 1 SerpApi call per domain (no pagination, no ad details) and renders the 3 stat cells', () => {
+  it('AdsPanel reuses a single sampled request and preserves advertiser ownership labels', () => {
     const source = readPanel('src/components/admin/traffic/panels/AdsPanel.tsx');
     // Old credit-draining flows are gone.
     expect(source.indexOf('next_page_token')).toBe(-1);
@@ -590,23 +559,17 @@ describe('Task 4 — five click-to-load extended panels (TRF-05)', () => {
     expect(source.indexOf('/api/v1/cms/traffic/ads/detail')).toBe(-1);
     expect(source.indexOf('page_token')).toBe(-1);
     expect(source.indexOf('Chạy lâu nhất')).toBe(-1);
-    // Single-call copy + refresh (no_cache=true, confirmed via dialog).
-    expect(source.indexOf('1 lượt SerpApi cho mỗi domain')).toBeGreaterThan(-1);
+    expect(source.indexOf('1 lượt SerpApi')).toBeGreaterThan(-1);
     expect(source.indexOf('no_cache')).toBeGreaterThan(-1);
     expect(source.indexOf('dialog.confirm')).toBeGreaterThan(-1);
-    // Stat cells: advertisers (+active sub), external active, sample/total creatives.
-    for (const label of ['Nhà quảng cáo', 'Bên ngoài đang chạy', 'Creative (mẫu / khoảng tổng)']) {
+    for (const label of ['Nhà quảng cáo', 'Creative trong mẫu', 'Tổng ước tính', 'Thấy trong 7 ngày']) {
       expect(source.indexOf(label)).toBeGreaterThan(-1);
     }
-    // Fixed sample-size disclaimer under the section title + owner/status badges.
-    expect(source.indexOf('chỉ tính trong mẫu nên thấp hơn thực tế')).toBeGreaterThan(-1);
+    expect(source.indexOf('Tối đa 100 creative')).toBeGreaterThan(-1);
     expect(source.indexOf('Chính chủ')).toBeGreaterThan(-1);
     expect(source.indexOf('Bên ngoài')).toBeGreaterThan(-1);
-    expect(source.indexOf('Đang chạy')).toBeGreaterThan(-1);
-    expect(source.indexOf('Ngừng')).toBeGreaterThan(-1);
     // No affiliate guessing label — the API cannot prove it.
     expect(source.toLowerCase().indexOf('affiliate')).toBe(-1);
-    expect(source.indexOf('Theo nhà quảng cáo')).toBeGreaterThan(-1);
   });
 
   it('ReferringSitesPanel shows DR/backlinks/referring domains/dofollow + top backlinks + the 5-credit disclosure', () => {

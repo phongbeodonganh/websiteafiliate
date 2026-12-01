@@ -74,6 +74,14 @@ Derived from the governing V5.2 spec (`specv2.md`) + STANDING V3/V4 constraints 
 
 ---
 
+## Traffic Intelligence Domain Workspace (Phase 7)
+
+- **TRF-06 — Affiliate scan:** quét domain qua một Gemini key phía server và system prompt. Lưu kết quả có nguồn cho trạng thái chương trình, Min Pay, Category, Payment Method, hoa hồng và lưu ý. Hiển thị dữ liệu thiếu hoặc mâu thuẫn là chưa xác minh, có thể quét lại.
+- **TRF-07 — Domain list:** bỏ Điểm sơ bộ, thêm Category và Payment Method. Xem chính sách còn lại trong Overview.
+- **TRF-08 — Domain workspace:** tên domain và nút Xem chi tiết mở cùng màn trong Traffic Intelligence, có URL khôi phục được và ba tab Overview, Traffic, Ads theo đúng thứ tự.
+- **TRF-09 — Traffic Analytics:** hiển thị số liệu, xu hướng, các quốc gia và báo cáo traffic hiện có từ dữ liệu thật.
+- **TRF-10 — Ads Intelligence:** hiển thị tóm tắt mẫu Google Ads, danh sách nhà quảng cáo và gallery creative từ dữ liệu nguồn, có lọc và link mở chi tiết.
+
 ## Traceability
 
 | Requirement | Phase | Status |
@@ -114,5 +122,10 @@ Derived from the governing V5.2 spec (`specv2.md`) + STANDING V3/V4 constraints 
 | TRF-03 | Phase 6 | Complete |
 | TRF-04 | Phase 6 | Complete |
 | TRF-05 | Phase 6 | Complete |
+| TRF-06 | Phase 7 | Implemented, Gemini UAT pending |
+| TRF-07 | Phase 7 | Complete |
+| TRF-08 | Phase 7 | Complete |
+| TRF-09 | Phase 7 | Implemented, TabAPI UAT pending |
+| TRF-10 | Phase 7 | Implemented, SerpApi UAT pending |
 
 Coverage: 36/36 requirements mapped · no orphans · no duplicates.
