@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getAuthUser } from '@/lib/auth';
 import { connectToDatabase } from '@/lib/db/mongodb';
-import { TrafficDomainModel } from '@/lib/db/models';
+import { SettingModel, TrafficDomainModel } from '@/lib/db/models';
 import { consumeRequest } from '@/lib/rateLimit';
 import { AffiliatePolicyError, scanAffiliatePolicy } from '@/lib/traffic/affiliate-policy';
-import { summarizeAffiliatePolicy, type AffiliatePolicySnapshot } from '@/types/traffic/affiliate-policy';
+import { resolveTrafficCredentials } from '@/lib/traffic/credentials';
+import { summarizeAffiliatePolicy } from '@/types/traffic/affiliate-policy';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -24,15 +25,6 @@ function failure(code: string, message: string, status: number, retryAfter?: num
   );
 }
 
-function policySourceUrls(previous: AffiliatePolicySnapshot | null | undefined): string[] {
-  if (!previous) return [];
-  const fields = [
-    previous.program, previous.commission, previous.minPay, previous.category,
-    previous.paymentMethod, previous.paidTraffic, previous.brandBidding, previous.keyTerms,
-  ];
-  return [...new Set(fields.flatMap((field) => field.claims.map((claim) => claim.source.url)))];
-}
-
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getAuthUser(req);
   if (!user) return failure('unauthenticated', 'Authentication required. Please sign in.', 401);
@@ -41,8 +33,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!Types.ObjectId.isValid(id)) return failure('invalid_id', 'ID không hợp lệ.', 400);
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return failure('missing_api_key', 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.', 503);
   if (activeScans >= MAX_ACTIVE_SCANS) {
     return failure('affiliate_busy', 'Đang có lượt quét chính sách khác. Vui lòng thử lại sau.', 429, 10);
   }
@@ -59,11 +49,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       id,
       { $inc: { affiliateScanRevision: 1 } },
       { returnDocument: 'after', timestamps: false },
-    ).select('domain affiliatePolicy affiliateScanRevision');
+    ).select('domain affiliateScanRevision');
     if (!row) return failure('domain_not_found', 'Không tìm thấy tên miền.', 404);
 
-    const previousSources = policySourceUrls(row.affiliatePolicy);
-    const policy = await scanAffiliatePolicy(row.domain, apiKey, previousSources);
+    const settings = await SettingModel.findOne().select('traffic_serpapi_key').lean();
+    const serpApiKey = resolveTrafficCredentials(settings).serpapi.value;
+    if (!serpApiKey) return failure('missing_serpapi_key', 'Thêm SerpApi key trong Traffic Intelligence → Quản lý cấu hình để quét chính sách.', 503);
+    const policy = await scanAffiliatePolicy(row.domain, serpApiKey);
     const update = await TrafficDomainModel.updateOne(
       { _id: row._id, affiliateScanRevision: row.affiliateScanRevision },
       { $set: { affiliatePolicy: policy } },

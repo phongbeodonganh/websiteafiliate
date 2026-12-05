@@ -457,6 +457,9 @@ describe('Phase 7 — reloadable domain workspace (TRF-06, TRF-08)', () => {
       expect(overview).toContain(label);
     }
     expect(overview).toContain('onClick={onScan}');
+    expect(overview).toContain('Quét chính sách');
+    expect(overview).not.toContain('Quét mở rộng');
+    expect(overview).toContain('Nguồn bên thứ ba');
     expect(overview).toContain('href={claim.source.url}');
     expect(overview).toContain('Chưa xác minh');
   });
@@ -473,15 +476,16 @@ describe('Task 4 — Traffic and Ads panels (TRF-05)', () => {
 
   const readPanel = (file: string) => readSource(file);
 
-  it('maps extended Traffic and Ads panels to their own provider keys', () => {
+  it('excludes extended panels from Traffic and keeps provider keys wired in Ads', () => {
     const workspace = readSource('src/components/admin/traffic/TrafficDomainDetail.tsx');
     const source = readSource('src/components/admin/traffic/panels/TrafficAnalyticsPanel.tsx');
-    expect(source.indexOf('Dữ liệu mở rộng')).toBeGreaterThan(-1);
-    for (const [name, , envKey] of PANELS) {
-      const component = name === 'AdsPanel' ? workspace : source;
-      expect(component).toContain(`<${name}`);
-      expect(component).toContain(`'${envKey}'`);
+    expect(source).not.toContain('Dữ liệu mở rộng');
+    for (const [name] of PANELS) {
+      expect(source).not.toContain(`<${name}`);
     }
+    expect(workspace).toContain('<AdsPanel');
+    expect(workspace).toContain("'SERPAPI_KEY'");
+    expect(workspace).toContain("'SE_RANKING_API_KEY'");
   });
 
   it('credit-based Traffic and SE Ranking panels load on user action', () => {

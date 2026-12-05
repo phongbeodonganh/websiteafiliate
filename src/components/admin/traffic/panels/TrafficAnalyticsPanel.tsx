@@ -15,10 +15,6 @@ import {
 } from '@/lib/traffic/format';
 import type { AiTraffic, MonthlyVisit, TopRegion, TrafficSources } from '@/types/traffic';
 import type { TrafficConfigData, TrafficRow } from '../traffic-helpers';
-import ReferringSitesPanel from './ReferringSitesPanel';
-import SerankingPanel from './SerankingPanel';
-import TrustpilotPanel from './TrustpilotPanel';
-import WhoisPanel from './WhoisPanel';
 import { PanelMissingKey } from './panel-shell';
 
 interface TrafficAnalyticsPanelProps {
@@ -228,13 +224,7 @@ export default function TrafficAnalyticsPanel({ row, config, refreshing, refresh
     .filter((source) => source.value != null)
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
 
-  // Missing-credential flags from the masked /config payload drive the panels'
-  // 'Chưa cấu hình key' states (config.missing carries env-var names).
-  const missingList = config?.missing ?? [];
-  const missingWhois = missingList.includes('WHOIS_API_KEY');
-  const missingTrustpilot = missingList.includes('TRUSTPILOT_SCRAPER_URL');
-  const missingSeranking = missingList.includes('SE_RANKING_API_KEY');
-  const missingTabApi = missingList.includes('TABAPI_KEY');
+  const missingTabApi = config?.missing.includes('TABAPI_KEY') ?? false;
 
   return (
     <div className="@container space-y-5">
@@ -388,13 +378,6 @@ export default function TrafficAnalyticsPanel({ row, config, refreshing, refresh
       ) : (
         <EmptyHint text={missingTabApi ? 'Chưa có báo cáo Traffic.' : 'Chưa có báo cáo Traffic. Dùng Làm mới Traffic để lấy dữ liệu.'} />
       )}
-      <div key={row.id} className="space-y-3">
-        <h3 className="text-sm font-semibold text-white">Dữ liệu mở rộng</h3>
-        <ReferringSitesPanel domain={row.domain} missingKey={missingTabApi} />
-        <SerankingPanel domain={row.domain} missingKey={missingSeranking} view="competitors" />
-        <WhoisPanel domain={row.domain} missingKey={missingWhois} />
-        <TrustpilotPanel domain={row.domain} missingKey={missingTrustpilot} />
-      </div>
     </div>
   );
 }

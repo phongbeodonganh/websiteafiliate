@@ -67,7 +67,7 @@ import { getModuleLoads, type ModuleLoadRecord, type ScreenModule } from './modu
 interface TrafficDomainsTableProps {
   rows: TrafficRow[];
   loading: boolean;
-  onAdded: (row: TrafficRow, scanPolicy?: boolean) => void;
+  onAdded: (row: TrafficRow) => void;
   onRefreshed: (row: TrafficRow) => void;
   onDeleted: (id: string) => void;
   onRowUpdated: (row: TrafficRow) => void;
@@ -537,7 +537,7 @@ export default function TrafficDomainsTable({
 
     const invalidNote = invalid.length ? ` Bỏ qua ${invalid.length} mục không hợp lệ: ${invalid.join(', ')}.` : '';
     const confirmed = await dialog.confirm(
-      `Sẽ thêm & chạy ${valid.length} domain (${valid.length} lượt gọi TabAPI).${valid.length === 1 ? ' Chính sách affiliate sẽ được quét sau khi lưu.' : ''}${invalidNote} Tiếp tục?`,
+      `Sẽ thêm & chạy ${valid.length} domain (${valid.length} lượt gọi TabAPI).${invalidNote} Tiếp tục?`,
       { title: 'Thêm & chạy', confirmLabel: 'Chạy' }
     );
     if (!confirmed) {
@@ -553,7 +553,7 @@ export default function TrafficDomainsTable({
         body: { domain },
       });
       if (result.ok && result.data?.status === 'success') {
-        onAdded({ ...result.data.data, lastError: null, updatedAt: null }, valid.length === 1);
+        onAdded({ ...result.data.data, lastError: null, updatedAt: null });
         okCount += 1;
       } else {
         failures.push(`${domain}: ${result.ok ? 'lỗi không rõ' : result.message}`);

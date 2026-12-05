@@ -1,6 +1,21 @@
+export function affiliateNetworkName(hostname: string): string | undefined {
+  const networks = {
+    'partnerstack.com': 'PartnerStack',
+    'impact.com': 'impact.com',
+    'impactradius.com': 'impact.com',
+    'awin.com': 'Awin',
+    'cj.com': 'CJ',
+    'rakutenadvertising.com': 'Rakuten Advertising',
+    'firstpromoter.com': 'FirstPromoter',
+    'rewardful.com': 'Rewardful',
+  };
+  return Object.entries(networks).find(([domain]) => hostname === domain || hostname.endsWith(`.${domain}`))?.[1];
+}
+
 export interface AffiliateSource {
   url: string;
   quote: string;
+  serpApiReferenced?: boolean;
 }
 
 export interface AffiliateClaim {
@@ -24,6 +39,8 @@ export interface AffiliateField<T = AffiliateClaim> {
 export interface AffiliatePolicySnapshot {
   version: 1;
   scannedAt: string;
+  provider?: 'serpapi_gemini';
+  searchCoverage?: 'partial';
   program: {
     status: 'yes' | 'no' | 'unknown';
     conflicting: boolean;

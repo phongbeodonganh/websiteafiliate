@@ -877,7 +877,7 @@ export default function AdminDashboardPage() {
       .finally(() => setTrafficLoading(false));
   };
 
-  async function scanTrafficAffiliate(id: string, domain?: string) {
+  async function scanTrafficAffiliate(id: string) {
     if (pendingAffiliateScans.current.has(id)) return;
     pendingAffiliateScans.current.add(id);
     setAffiliateScans((previous) => ({
@@ -900,7 +900,6 @@ export default function AdminDashboardPage() {
         ...previous,
         [id]: { ...previous[id], pending: false, error: message },
       }));
-      if (domain) showCmsToast('error', `${domain} · ${message}`);
     }
   }
 
@@ -1760,10 +1759,7 @@ export default function AdminDashboardPage() {
             <TrafficDomainsTable
               rows={rows}
               loading={trafficLoading}
-              onAdded={(row, scanPolicy) => {
-                setTrafficRows((prev) => upsertRow(prev, row));
-                if (scanPolicy) void scanTrafficAffiliate(row.id, row.domain);
-              }}
+              onAdded={(row) => setTrafficRows((prev) => upsertRow(prev, row))}
               onRefreshed={(row) => setTrafficRows((prev) => applyTrafficRefresh(prev, row))}
               onDeleted={(id) => setTrafficRows((prev) => prev.filter((r) => r.id !== id))}
               onRowUpdated={(row) => setTrafficRows((prev) => upsertRow(prev, row))}

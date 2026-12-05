@@ -25,10 +25,10 @@ const other: TrafficDomainRecord = {
 };
 
 const providers = [
-  { button: /Tên miền giới thiệu \(backlink\)/, route: '/referring-sites', slice: 'referring_sites', error: 'Lỗi báo cáo backlink.' },
-  { button: /Đối thủ quảng cáo từ SE Ranking/, route: '/seranking/competitors', slice: 'competitors', error: 'Lỗi báo cáo đối thủ.' },
-  { button: /Tuổi thọ & lịch sử domain/, route: '/whois', slice: 'whois', error: 'Lỗi báo cáo WHOIS.' },
-  { button: /Đánh giá Trustpilot/, route: '/trustpilot', slice: 'trustpilot', error: 'Lỗi báo cáo Trustpilot.' },
+  /Tên miền giới thiệu \(backlink\)/,
+  /Đối thủ quảng cáo từ SE Ranking/,
+  /Tuổi thọ & lịch sử domain/,
+  /Đánh giá Trustpilot/,
 ];
 const refreshError = 'TabAPI đang gặp sự cố.';
 
@@ -60,14 +60,8 @@ async function mockReports(page: Page) {
       refreshes.push(route.request().method());
       await route.fulfill({ status: 502, json: { status: 'error', message: refreshError } });
     } else if (pathname.startsWith(`${base}/`)) {
-      const name = pathname.slice(base.length);
-      providerRequests.push(`${name}?domain=${searchParams.get('domain')}`);
-      const provider = providers.find((candidate) => candidate.route === name);
-      if (provider) {
-        await route.fulfill({ json: { [provider.slice]: { data: null, error: { message: provider.error } } } });
-      } else {
-        await route.fulfill({ status: 400, json: { status: 'error', message: 'Unexpected report request' } });
-      }
+      providerRequests.push(`${pathname}?domain=${searchParams.get('domain')}`);
+      await route.fulfill({ status: 400, json: { status: 'error', message: 'Unexpected report request' } });
     } else {
       await route.fulfill({ json: { status: 'error' } });
     }
@@ -107,7 +101,7 @@ test('monthly trend and top countries reflow, and month values are readable with
   await expect(data.getByRole('row', { name: new RegExp(formatMonth('2026-08')) })).toContainText(formatNumber(30_173_255));
 });
 
-test('refresh and provider errors leave the stored report intact and clear on a domain switch', async ({ page }) => {
+test('refresh errors leave the stored report intact and Traffic never opens extended providers', async ({ page }) => {
   const { providerRequests, refreshes } = await mockReports(page);
   await page.goto(`/admin?tab=traffic&domainId=${vercel.id}&view=traffic`);
   const countries = page.getByRole('region', { name: 'Top quốc gia' });
@@ -120,18 +114,9 @@ test('refresh and provider errors leave the stored report intact and clear on a 
   expect(refreshes).toEqual(['POST']);
   await expect(countries.getByText('United States')).toBeVisible();
 
-  const expectedRequests: string[] = [];
-  for (const provider of providers) {
-    const button = page.getByRole('button', { name: provider.button });
-    await button.click();
-    if (provider.slice === 'competitors') {
-      expect(providerRequests).toEqual(expectedRequests);
-      await page.getByRole('button', { name: 'Tải đối thủ quảng cáo' }).click();
-    }
-    expectedRequests.push(`${provider.route}?domain=${vercel.domain}`);
-    await expect(button.locator('..').getByRole('alert')).toHaveText(provider.error);
-    expect(providerRequests).toEqual(expectedRequests);
-    await expect(countries).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dữ liệu mở rộng' })).toHaveCount(0);
+  for (const name of providers) {
+    await expect(page.getByRole('button', { name })).toHaveCount(0);
   }
   await expect(page.getByRole('button', { name: 'Tải mẫu quảng cáo' })).toHaveCount(0);
 
@@ -139,7 +124,7 @@ test('refresh and provider errors leave the stored report intact and clear on a 
   await expect(countries).toBeHidden();
   await page.getByRole('link', { name: 'Traffic', exact: true }).click();
   await expect(countries).toBeVisible();
-  expect(providerRequests).toEqual(expectedRequests);
+  expect(providerRequests).toEqual([]);
 
   await page.getByRole('link', { name: 'Danh sách domain' }).click();
   await page.getByRole('link', { name: other.domain, exact: true }).click();
@@ -147,9 +132,6 @@ test('refresh and provider errors leave the stored report intact and clear on a 
   await expect(page.getByRole('heading', { name: other.domain })).toBeVisible();
   await expect(page.getByText(/Chưa có báo cáo Traffic/)).toBeVisible();
   await expect(countries).toHaveCount(0);
-  for (const provider of providers) {
-    await expect(page.getByRole('button', { name: provider.button })).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByText(provider.error, { exact: true })).toHaveCount(0);
-  }
-  expect(providerRequests).toEqual(expectedRequests);
+  await expect(page.getByRole('alert').filter({ hasText: refreshError })).toHaveCount(0);
+  expect(providerRequests).toEqual([]);
 });

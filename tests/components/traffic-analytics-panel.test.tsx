@@ -53,7 +53,7 @@ describe('TrafficAnalyticsPanel stored report', () => {
     expect(html).toContain(formatNumber(30_173_255));
     const sections = [...html.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((match) => match[1]);
     expect(sections).toEqual([
-      'Lịch sử theo tháng', 'Top quốc gia', 'Nguồn traffic', 'Từ khóa hàng đầu', 'AI referrals', 'Dữ liệu mở rộng',
+      'Lịch sử theo tháng', 'Top quốc gia', 'Nguồn traffic', 'Từ khóa hàng đầu', 'AI referrals',
     ]);
   });
 
@@ -119,16 +119,15 @@ describe('TrafficAnalyticsPanel stored report', () => {
     }
   });
 
-  it('keeps independent providers available when the TabAPI report and key are missing', () => {
+  it('shows the report configuration hint when the TabAPI report and key are missing', () => {
     const config: TrafficConfigData = { masked: keySettings, source: keySettings, months: 3, missing: ['TABAPI_KEY'] };
     const html = render({ row: { ...row, report: null }, config });
 
     expect(html).toContain('Chưa có báo cáo Traffic.');
     expect(html).toContain('Chưa cấu hình key');
     expect(html).toMatch(/<button type="button" disabled=""[^>]*>.*?Làm mới Traffic<\/button>/);
-    expect(html.match(/aria-expanded="false"/g)).toHaveLength(4);
     for (const text of ['Tên miền giới thiệu (backlink)', 'SE Ranking', 'Tuổi thọ &amp; lịch sử domain (WhoisXML)', 'Đánh giá Trustpilot']) {
-      expect(html).toContain(text);
+      expect(html).not.toContain(text);
     }
     expect(html).not.toContain('Tải mẫu quảng cáo');
   });

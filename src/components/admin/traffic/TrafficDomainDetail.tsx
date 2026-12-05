@@ -143,7 +143,14 @@ export default function TrafficDomainDetail({ domainId, view, config, scan, onSc
             </nav>
           </header>
           <div hidden={view !== 'overview'}>
-            <AffiliateOverview policy={policy} scanning={scan?.pending ?? false} error={scan?.error ?? null} onScan={() => onScan(domainId)} />
+            <AffiliateOverview
+              domain={row.domain}
+              policy={policy}
+              scanning={scan?.pending ?? false}
+              missingSearchKey={config?.missing.includes('SERPAPI_KEY') ?? false}
+              error={scan?.error ?? null}
+              onScan={() => onScan(domainId)}
+            />
           </div>
           <div hidden={view !== 'traffic'}>
             <TrafficAnalyticsPanel
