@@ -1,39 +1,33 @@
 import { google } from 'googleapis';
+import { credential, parseServiceAccount, type IntegrationRecord } from '@/lib/integrations/store';
 
-export function isGoogleInsightsConfigured(): boolean {
-  return Boolean(
-    process.env.GOOGLE_SERVICE_ACCOUNT_JSON &&
-    process.env.GA4_PROPERTY_ID &&
-    process.env.GSC_SITE_URL
-  );
+const scopes = {
+  analytics: 'https://www.googleapis.com/auth/analytics.readonly',
+  'search-console': 'https://www.googleapis.com/auth/webmasters.readonly',
+};
+
+export function searchConsoleProperty(record: IntegrationRecord) {
+  return record.config.reportingProperty || (record.config.propertyType === 'domain' ? 'sc-domain:' + record.config.property : record.config.property);
 }
 
-function parseServiceAccountJson(): { client_email: string; private_key: string } {
-  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
-  if (!raw) {
-    throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is not set.');
-  }
-  // Accept either raw JSON or base64-encoded JSON (base64 avoids env-var newline issues).
-  const jsonText = raw.trim().startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
-  const parsed = JSON.parse(jsonText);
-  if (!parsed.client_email || !parsed.private_key) {
-    throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is missing client_email/private_key.');
-  }
-  return parsed;
+function getGoogleAuthClient(record: IntegrationRecord, scope: keyof typeof scopes) {
+  const { client_email, private_key } = parseServiceAccount(credential(record, 'serviceAccount'));
+  return new google.auth.JWT({ email: client_email, key: private_key, scopes: [scopes[scope]] });
 }
 
-let cachedAuth: InstanceType<typeof google.auth.JWT> | null = null;
-
-export function getGoogleAuthClient(): InstanceType<typeof google.auth.JWT> {
-  if (cachedAuth) return cachedAuth;
-  const { client_email, private_key } = parseServiceAccountJson();
-  cachedAuth = new google.auth.JWT({
-    email: client_email,
-    key: private_key,
-    scopes: [
-      'https://www.googleapis.com/auth/analytics.readonly',
-      'https://www.googleapis.com/auth/webmasters.readonly',
-    ],
-  });
-  return cachedAuth;
+export function createSearchReport(record: IntegrationRecord) {
+  return {
+    siteUrl: searchConsoleProperty(record),
+    client: google.searchconsole({ version: 'v1', auth: getGoogleAuthClient(record, 'search-console') }),
+  };
 }
+
+export function createAnalyticsReport(record: IntegrationRecord) {
+  return {
+    property: 'properties/' + record.config.propertyId,
+    client: google.analyticsdata({ version: 'v1beta', auth: getGoogleAuthClient(record, 'analytics') }),
+  };
+}
+
+export type SearchReport = ReturnType<typeof createSearchReport>;
+export type AnalyticsReport = ReturnType<typeof createAnalyticsReport>;

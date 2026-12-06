@@ -86,14 +86,10 @@ JWT_SECRET="<dán-secret-vừa-sinh-ở-trên>"
 MONGODB_URI="mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/websiteafiliate?retryWrites=true&w=majority"
 NODE_ENV=production
 
-# Resend + AIDEALSUK Insider (see INSIDER_EMAIL_SETUP.md)
+# Runtime integrations and Insider infrastructure
 NEXT_PUBLIC_SITE_URL="https://aidealsuk.com"
-EMAIL_SITE_NAME="AIDEALSUK"
-EMAIL_FROM="AIDEALSUK Insider <insider@aidealsuk.com>"
-EMAIL_REPLY_TO="support@aidealsuk.com"
-RESEND_API="<Resend API key>"
-RESEND_WEBHOOK_SECRET="<Resend webhook signing secret>"
-INSIDER_TOKEN_SECRET="<random secret, at least 32 bytes>"
+INTEGRATIONS_MASTER_KEY="<64 hex characters>"
+INSIDER_TOKEN_SECRET="<existing Insider link-signing secret or a new random secret>"
 INSIDER_CRON_SECRET="<different random secret, at least 32 bytes>"
 INSIDER_CONFIRM_TOKEN_TTL_HOURS=24
 INSIDER_DIGEST_LATEST_LIMIT=5
@@ -111,6 +107,8 @@ R2_PUBLIC_URL="https://media.aidealsuk.com"
 > Lưu ý: `JWT_SECRET` này **phải khác** secret đang dùng ở máy dev local — nếu trùng, ai có secret dev cũng ký được token hợp lệ trên production.
 >
 > Riêng khối R2 thì **dùng chung giá trị** với máy local (cùng 1 bucket Cloudflare, không phải sinh riêng) — chỉ copy nguyên từ `.env.local` ở máy Windows sang.
+
+Configure Resend, Cloudflare DNS, Search Console, and GA4 from **Admin → Integrations**. Generate the encryption key with `openssl rand -hex 32` and keep it with your infrastructure secrets. For an existing deployment, run the [integration migration](docs/integrations/SETUP.md) before switching the application to this version.
 
 ## 6. MongoDB Atlas — whitelist IP của VPS
 

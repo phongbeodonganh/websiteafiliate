@@ -2,16 +2,9 @@
 
 ## Production requirements
 
-1. Verify `aidealsuk.com` in the Resend dashboard.
-2. Add the Insider variables documented in `DEPLOY.md` to the production `.env.local`.
-3. Generate separate production secrets:
-
-```bash
-openssl rand -hex 32
-openssl rand -hex 32
-```
-
-Use one output for `INSIDER_TOKEN_SECRET` and the other for `INSIDER_CRON_SECRET`.
+1. Configure sending under **Admin → Integrations → Resend and Cloudflare**. Receiving and the open-event webhook are optional. Follow the [setup and migration guide](docs/integrations/SETUP.md).
+2. Set the Insider infrastructure variables in [DEPLOY.md](DEPLOY.md). Preserve the current `INSIDER_TOKEN_SECRET` during an upgrade so previously issued confirmation and unsubscribe links remain valid.
+3. For a fresh deployment, generate independent link-signing and cron secrets with `openssl rand -hex 32` for each value.
 
 ## Daily schedule
 

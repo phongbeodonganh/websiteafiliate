@@ -8,6 +8,7 @@ import { generateObjectId } from '@/lib/utils';
 import { cmsFetch, errorMessageForResponse } from '@/lib/cms-fetch';
 import { ARTICLE_CONTENT_TYPES, isArticleContentType, articleContentTypeLabel, type ArticleContentType } from '@/lib/article-content-types';
 import RichTextEditor from '@/components/admin/RichTextEditor';
+import IntegrationsPanel from '@/components/admin/IntegrationsPanel';
 import TrafficSettingsCard from '@/components/admin/traffic/TrafficSettingsCard';
 import TrafficDomainsTable from '@/components/admin/traffic/TrafficDomainsTable';
 import TrafficDomainDetail from '@/components/admin/traffic/TrafficDomainDetail';
@@ -29,6 +30,7 @@ import {
   FileText,
   Link as LinkIcon,
   Settings,
+  Plug,
   User,
   LogOut,
   Plus,
@@ -84,7 +86,7 @@ import {
 // fallback for a non-admin that reaches one via URL) and as the single source of
 // truth for which tabs only an admin may see. Every backing route keeps its 403 —
 // this set is a UI contract, not the access control.
-const ADMIN_ONLY_TABS = new Set(['insights', 'traffic', 'subscribers', 'categories', 'users', 'links', 'blacklist', 'settings']);
+const ADMIN_ONLY_TABS = new Set(['insights', 'traffic', 'subscribers', 'categories', 'users', 'links', 'blacklist', 'settings', 'integrations']);
 
 // Reusable Luxury Button Component
 const LuxuryButton = ({ children, variant = 'primary', className = '', ...props }: any) => {
@@ -286,7 +288,6 @@ export default function AdminDashboardPage() {
   // SEO Insights (GA4 + GSC) State
   const [insightsData, setInsightsData] = useState<any>(null);
   const [insightsConfigured, setInsightsConfigured] = useState<boolean | null>(null);
-  const [insightsMissingEnv, setInsightsMissingEnv] = useState<string[]>([]);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsDays, setInsightsDays] = useState(28);
   // Traffic Intelligence (Phase 06) State
@@ -851,7 +852,6 @@ export default function AdminDashboardPage() {
       .then((d) => {
         if (d.status !== 'success') return;
         setInsightsConfigured(d.configured);
-        setInsightsMissingEnv(d.missingEnv || []);
         setInsightsData(d.data);
       })
       .finally(() => setInsightsLoading(false));
@@ -1533,14 +1533,9 @@ export default function AdminDashboardPage() {
             <AlertTriangle size={24} className="text-amber-400 shrink-0 mt-0.5" />
             <div>
               <p className="text-white font-semibold mb-1">Analytics integrations are not configured</p>
-              <p className="text-slate-400 text-sm mb-2">
-                Set the following environment variables on the server to connect your Google service account:
-              </p>
-              <ul className="text-xs font-mono text-amber-300/90 space-y-1">
-                {insightsMissingEnv.map((key) => (
-                  <li key={key}>• {key}</li>
-                ))}
-              </ul>
+              <button type="button" onClick={() => navigate({ tab: 'integrations' })} className="text-sm font-medium text-amber-300 underline underline-offset-4">
+                Connect Google reporting in Integrations
+              </button>
             </div>
           </div>
         )}
@@ -3340,32 +3335,6 @@ export default function AdminDashboardPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Google Analytics Measurement ID (GA4)</label>
-              <input
-                type="text"
-                value={settingsData?.googleAnalyticsId || ''}
-                onChange={(e) => setSettingsData({ ...settingsData, googleAnalyticsId: e.target.value })}
-                placeholder="G-XXXXXXXXXX"
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">Find your measurement ID in Google Analytics 4 under Admin &gt; Data Streams. Leave this blank to disable tracking.</p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Google Search Console Verification</label>
-              <input
-                type="text"
-                value={settingsData?.googleSiteVerification || ''}
-                onChange={(e) => setSettingsData({ ...settingsData, googleSiteVerification: e.target.value })}
-                placeholder="Paste the google-site-verification content value"
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
-              />
-              <p className="text-[11px] text-slate-500 mt-1">
-                In Search Console, go to Settings &gt; Ownership verification &gt; HTML tag. Paste only the value from <code>content=&quot;...&quot;</code>; the meta tag is added automatically.
-              </p>
-            </div>
-
-            <div>
               <div className="flex justify-between items-center mb-1">
                 <label className="block text-xs font-medium text-slate-400">Structured Data (JSON-LD)</label>
                 <button
@@ -3606,6 +3575,7 @@ export default function AdminDashboardPage() {
     if (activeTab === 'links' && currentUser.role === 'admin') return renderLinksView();
     if (activeTab === 'blacklist' && currentUser.role === 'admin') return renderBlacklistView();
     if (activeTab === 'settings' && currentUser.role === 'admin') return renderSettingsView();
+    if (activeTab === 'integrations' && currentUser.role === 'admin') return <IntegrationsPanel onToast={showCmsToast} />;
 
     // D-13: a known admin-only tab reached by a non-admin (e.g. via URL) renders the
     // permission contract — never the generic "Under Construction..." placeholder and
@@ -3668,6 +3638,7 @@ export default function AdminDashboardPage() {
                   <NavItem id="users" icon={Users} label="Team Members" active={activeTab === "users" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "users" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="blacklist" icon={ShieldAlert} label="Blocked Links" active={activeTab === "blacklist" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "blacklist" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="links" icon={LinkIcon} label="Affiliate Campaigns" active={activeTab === "links" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "links" })} currentUser={currentUser} requiredRole="admin" />
+                  <NavItem id="integrations" icon={Plug} label="Integrations" active={activeTab === "integrations" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "integrations" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="settings" icon={Settings} label="Settings" active={activeTab === "settings" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "settings" })} currentUser={currentUser} requiredRole="admin" />
                 </>
               )}

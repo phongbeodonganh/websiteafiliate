@@ -1,5 +1,4 @@
-import { google } from 'googleapis';
-import { getGoogleAuthClient } from './auth';
+import type { SearchReport } from './auth';
 
 export interface GscPagePerformance {
   page: string;
@@ -44,18 +43,13 @@ function toDateStr(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-async function querySearchAnalytics(params: {
+async function querySearchAnalytics({ siteUrl, client }: SearchReport, params: {
   startDate: string;
   endDate: string;
   dimensions: string[];
   rowLimit?: number;
 }): Promise<RawGscRow[]> {
-  const siteUrl = process.env.GSC_SITE_URL;
-  if (!siteUrl) throw new Error('GSC_SITE_URL is not set.');
-
-  const auth = getGoogleAuthClient();
-  const searchconsole = google.searchconsole({ version: 'v1', auth });
-  const res = await searchconsole.searchanalytics.query({
+  const res = await client.searchanalytics.query({
     siteUrl,
     requestBody: {
       startDate: params.startDate,
@@ -81,12 +75,12 @@ function getReportWindowEnd(): Date {
   return end;
 }
 
-export async function getOrganicOverview(days = 28): Promise<GscDailyMetric[]> {
+export async function getOrganicOverview(report: SearchReport, days = 28): Promise<GscDailyMetric[]> {
   const end = getReportWindowEnd();
   const start = new Date(end);
   start.setDate(start.getDate() - (days - 1));
 
-  const rows = await querySearchAnalytics({
+  const rows = await querySearchAnalytics(report, {
     startDate: toDateStr(start),
     endDate: toDateStr(end),
     dimensions: ['date'],
@@ -97,12 +91,12 @@ export async function getOrganicOverview(days = 28): Promise<GscDailyMetric[]> {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export async function getQuickWinQueries(days = 28, limit = 15): Promise<GscQuickWinQuery[]> {
+export async function getQuickWinQueries(report: SearchReport, days = 28, limit = 15): Promise<GscQuickWinQuery[]> {
   const end = getReportWindowEnd();
   const start = new Date(end);
   start.setDate(start.getDate() - (days - 1));
 
-  const rows = await querySearchAnalytics({
+  const rows = await querySearchAnalytics(report, {
     startDate: toDateStr(start),
     endDate: toDateStr(end),
     dimensions: ['query', 'page'],
@@ -122,8 +116,8 @@ export async function getQuickWinQueries(days = 28, limit = 15): Promise<GscQuic
     }));
 }
 
-export async function getPagePerformance(startDate: string, endDate: string): Promise<GscPagePerformance[]> {
-  const rows = await querySearchAnalytics({ startDate, endDate, dimensions: ['page'], rowLimit: 5000 });
+export async function getPagePerformance(report: SearchReport, startDate: string, endDate: string): Promise<GscPagePerformance[]> {
+  const rows = await querySearchAnalytics(report, { startDate, endDate, dimensions: ['page'], rowLimit: 5000 });
   return rows.map((r) => ({
     page: r.keys[0],
     clicks: r.clicks,
@@ -133,7 +127,7 @@ export async function getPagePerformance(startDate: string, endDate: string): Pr
   }));
 }
 
-export async function getContentDecay(days = 28, dropThreshold = 0.2, limit = 15): Promise<GscContentDecayRow[]> {
+export async function getContentDecay(report: SearchReport, days = 28, dropThreshold = 0.2, limit = 15): Promise<GscContentDecayRow[]> {
   const end = getReportWindowEnd();
   const currentStart = new Date(end);
   currentStart.setDate(currentStart.getDate() - (days - 1));
@@ -143,8 +137,8 @@ export async function getContentDecay(days = 28, dropThreshold = 0.2, limit = 15
   previousStart.setDate(previousStart.getDate() - (days - 1));
 
   const [current, previous] = await Promise.all([
-    getPagePerformance(toDateStr(currentStart), toDateStr(end)),
-    getPagePerformance(toDateStr(previousStart), toDateStr(previousEnd)),
+    getPagePerformance(report, toDateStr(currentStart), toDateStr(end)),
+    getPagePerformance(report, toDateStr(previousStart), toDateStr(previousEnd)),
   ]);
 
   const prevMap = new Map(previous.map((r) => [r.page, r]));

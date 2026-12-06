@@ -1,5 +1,4 @@
-import { google } from 'googleapis';
-import { getGoogleAuthClient } from './auth';
+import type { AnalyticsReport } from './auth';
 
 export interface Ga4PageMetric {
   pagePath: string;
@@ -8,14 +7,9 @@ export interface Ga4PageMetric {
   activeUsers: number;
 }
 
-export async function getGa4PageMetrics(startDate: string, endDate: string): Promise<Ga4PageMetric[]> {
-  const propertyId = process.env.GA4_PROPERTY_ID;
-  if (!propertyId) throw new Error('GA4_PROPERTY_ID is not set.');
-
-  const auth = getGoogleAuthClient();
-  const analyticsData = google.analyticsdata({ version: 'v1beta', auth });
-  const res = await analyticsData.properties.runReport({
-    property: `properties/${propertyId}`,
+export async function getGa4PageMetrics({ client, property }: AnalyticsReport, startDate: string, endDate: string): Promise<Ga4PageMetric[]> {
+  const res = await client.properties.runReport({
+    property,
     requestBody: {
       dateRanges: [{ startDate, endDate }],
       dimensions: [{ name: 'pagePath' }],

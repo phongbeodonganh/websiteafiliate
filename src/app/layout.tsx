@@ -16,6 +16,7 @@ import {
   sanitizeStoredJsonLd,
 } from "@/lib/seo";
 import { sanitizeCssColor } from "@/lib/sanitize";
+import { publicIntegrations } from "@/lib/integrations/public";
 
 export async function generateMetadata(): Promise<Metadata> {
   try {
@@ -104,7 +105,9 @@ export default async function RootLayout({
   // (set in src/proxy.ts) and stamp it onto its own inline bootstrap scripts —
   // otherwise statically-optimized routes (e.g. /admin, /admin/login) ship
   // those scripts with no nonce and the CSP in proxy.ts blocks them outright.
-  const nonce = (await headers()).get('x-nonce') ?? undefined;
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get('x-nonce') ?? undefined;
+  const integrations = publicIntegrations(requestHeaders.get('host'));
 
   let sysSettings;
   try {
@@ -130,8 +133,7 @@ export default async function RootLayout({
   const customCss = sysSettings?.custom_css || "";
   const schemaJsonld = sysSettings?.schemaJsonld || "";
   const safeSchemaJsonld = sanitizeStoredJsonLd(schemaJsonld);
-  const gaId = sysSettings?.googleAnalyticsId || "";
-  const gscVerification = sysSettings?.googleSiteVerification || "";
+  const { measurementId: gaId, verification: gscVerification } = await integrations;
 
   return (
     <html lang={sysSettings?.hreflang || "en"} className="h-full antialiased dark">

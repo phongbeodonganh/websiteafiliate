@@ -1,4 +1,5 @@
 import { sendEmail } from './mailer';
+import { getEmailSiteName } from './resend';
 
 function escapeHtml(value: string) {
   return value
@@ -14,7 +15,7 @@ export async function sendInsiderConfirmationEmail(
   confirmationUrl: string,
   idempotencyKey: string,
 ) {
-  const siteName = process.env.EMAIL_SITE_NAME?.trim() || 'AIDEALSUK';
+  const siteName = await getEmailSiteName();
   const safeSiteName = escapeHtml(siteName);
   const safeConfirmationUrl = escapeHtml(confirmationUrl);
 

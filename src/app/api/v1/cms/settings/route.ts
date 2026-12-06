@@ -54,8 +54,6 @@ export async function GET(req: Request) {
         ogImageUrl: doc.ogImageUrl,
         schemaJsonld: doc.schemaJsonld,
         headScripts: doc.headScripts,
-        googleAnalyticsId: doc.googleAnalyticsId,
-        googleSiteVerification: doc.googleSiteVerification,
         primaryColor: doc.primary_color,
         accentColor: doc.accent_color,
         themeMode: doc.theme_mode,
@@ -102,8 +100,6 @@ export async function PUT(req: Request) {
       ogImageUrl,
       schemaJsonld,
       headScripts,
-      googleAnalyticsId,
-      googleSiteVerification,
       primaryColor,
       accentColor,
       themeMode,
@@ -139,17 +135,6 @@ export async function PUT(req: Request) {
     if (ogImageUrl !== undefined) currentSettings.ogImageUrl = ogImageUrl;
     if (schemaJsonld !== undefined) currentSettings.schemaJsonld = schemaJsonld;
     if (headScripts !== undefined) currentSettings.headScripts = headScripts;
-    if (googleAnalyticsId !== undefined) {
-      const trimmed = String(googleAnalyticsId).trim();
-      if (trimmed && !/^G-[A-Z0-9]{6,}$/.test(trimmed)) {
-        return NextResponse.json(
-          { status: 'error', message: 'Enter a valid Google Analytics measurement ID (G-XXXXXXXXXX).' },
-          { status: 400 }
-        );
-      }
-      currentSettings.googleAnalyticsId = trimmed;
-    }
-    if (googleSiteVerification !== undefined) currentSettings.googleSiteVerification = String(googleSiteVerification).trim();
     // SEC-03 / CONCERNS #11 (plan 06 Task 4): validate primary_color /
     // accent_color against the same strict hex color-format regex used at
     // the render boundary (src/app/layout.tsx via sanitizeCssColor). Drop
@@ -221,8 +206,6 @@ export async function PUT(req: Request) {
         ogImageUrl: doc.ogImageUrl,
         schemaJsonld: doc.schemaJsonld,
         headScripts: doc.headScripts,
-        googleAnalyticsId: doc.googleAnalyticsId,
-        googleSiteVerification: doc.googleSiteVerification,
         primaryColor: doc.primary_color,
         accentColor: doc.accent_color,
         themeMode: doc.theme_mode,

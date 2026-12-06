@@ -1,6 +1,7 @@
 import { connectToDatabase } from '@/lib/db/mongodb';
 import { ArticleModel, ClickLogModel } from '@/lib/db/models';
 import { getGa4PageMetrics } from './ga4';
+import type { AnalyticsReport, SearchReport } from './auth';
 import { getOrganicOverview, getQuickWinQueries, getContentDecay } from './gsc';
 
 export interface FunnelRow {
@@ -24,12 +25,12 @@ function slugFromPagePath(pagePath: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-async function buildFunnel(days: number): Promise<FunnelRow[]> {
+async function buildFunnel(report: AnalyticsReport, days: number): Promise<FunnelRow[]> {
   const end = new Date();
   const start = new Date(end);
   start.setDate(start.getDate() - (days - 1));
 
-  const [ga4Rows] = await Promise.all([getGa4PageMetrics(toDateStr(start), toDateStr(end))]);
+  const ga4Rows = await getGa4PageMetrics(report, toDateStr(start), toDateStr(end));
 
   const pageviewsBySlug = new Map<string, number>();
   for (const row of ga4Rows) {
@@ -72,12 +73,12 @@ function toDateStr(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function buildInsightsPayload(days = 28): Promise<InsightsPayload> {
+export async function buildInsightsPayload(search: SearchReport | null, analytics: AnalyticsReport | null, days = 28): Promise<InsightsPayload> {
   const [organicOverview, quickWinQueries, contentDecay, funnel] = await Promise.all([
-    getOrganicOverview(days),
-    getQuickWinQueries(days),
-    getContentDecay(days),
-    buildFunnel(days),
+    search ? getOrganicOverview(search, days) : [],
+    search ? getQuickWinQueries(search, days) : [],
+    search ? getContentDecay(search, days) : [],
+    analytics ? buildFunnel(analytics, days) : [],
   ]);
 
   return { organicOverview, quickWinQueries, contentDecay, funnel };

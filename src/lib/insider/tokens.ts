@@ -17,9 +17,11 @@ export class InsiderTokenError extends Error {
 }
 
 function getTokenSecret() {
-  const secret = process.env.INSIDER_TOKEN_SECRET?.trim() || process.env.RESEND_API?.trim();
-  if (!secret) throw new InsiderTokenError('Insider token service is not configured');
-  return secret;
+  const configured = process.env.INSIDER_TOKEN_SECRET?.trim();
+  if (configured) return configured;
+  const secret = process.env.JWT_SECRET;
+  if (secret) return createHmac('sha256', secret).update('insider-link-signing:v1').digest('hex');
+  throw new InsiderTokenError('Insider token service is not configured');
 }
 
 function sign(encodedPayload: string) {

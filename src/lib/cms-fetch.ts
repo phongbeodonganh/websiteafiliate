@@ -32,8 +32,7 @@ function envelopeMessage(envelope: unknown): string | undefined {
 
 /**
  * Map an HTTP status (or 0 for a transport failure) to the UI-SPEC Copywriting
- * Contract row. A 400 passes the server's own `message` through verbatim — it is
- * the actionable text — with the documented fallback when absent.
+ * Contract row. A 400 or 503 can include actionable configuration details.
  */
 export function errorMessageForResponse(status: number, serverMessage?: string): string {
   switch (status) {
@@ -49,6 +48,8 @@ export function errorMessageForResponse(status: number, serverMessage?: string):
         : 'That request was rejected. Check the fields and try again.';
     case 500:
       return 'Something went wrong on the server. Try again in a moment.';
+    case 503:
+      return serverMessage?.trim() || 'This service is temporarily unavailable. Try again in a moment.';
     case 0:
       return "Can't reach the server. Check your connection and try again.";
     default:

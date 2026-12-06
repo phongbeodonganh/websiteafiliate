@@ -158,6 +158,14 @@ describe('cmsFetch — status-mapped failures (never throws)', () => {
     }
   });
 
+  it('passes through configuration guidance on an HTTP 503', async () => {
+    const message = 'Set INTEGRATIONS_MASTER_KEY on the server before saving credentials.';
+    mockFetchResponse(503, { status: 'error', message });
+
+    const result = await cmsFetch('/api/v1/cms/integrations', { method: 'POST', token: 't', body: {} });
+    expect(result).toEqual({ ok: false, status: 503, message });
+  });
+
   it('treats an error envelope on an HTTP 200 as a failure (not a silent success)', async () => {
     mockFetchResponse(200, { status: 'error', message: 'Nope' });
 
@@ -197,6 +205,7 @@ describe('errorMessageForResponse — direct status matrix', () => {
     expect(errorMessageForResponse(500)).toBe(
       'Something went wrong on the server. Try again in a moment.'
     );
+    expect(errorMessageForResponse(503)).toBe('This service is temporarily unavailable. Try again in a moment.');
     expect(errorMessageForResponse(0)).toBe(
       "Can't reach the server. Check your connection and try again."
     );

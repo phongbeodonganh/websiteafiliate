@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { ArticleModel, SubscriberModel, type IArticle, type ISubscriber } from '@/lib/db/models';
 import { connectToDatabase } from '@/lib/db/mongodb';
 import { isEmailConfigured, sendEmailBatch } from '@/lib/email/mailer';
-import { RESEND_BATCH_SIZE } from '@/lib/email/resend';
+import { getEmailSiteName, RESEND_BATCH_SIZE } from '@/lib/email/resend';
 import {
   buildInsiderDigestEmail,
   getCurrentGmtPlus12Period,
@@ -73,11 +73,10 @@ export async function POST(req: Request) {
   if (!isAuthorized(req)) {
     return NextResponse.json({ status: 'error', message: 'Unauthorized' }, { status: 401 });
   }
-  if (!isEmailConfigured()) {
-    return NextResponse.json({ status: 'error', message: 'Email service is not configured' }, { status: 503 });
-  }
-
   try {
+    if (!await isEmailConfigured()) {
+      return NextResponse.json({ status: 'error', message: 'Email service is not configured' }, { status: 503 });
+    }
     await connectToDatabase();
     const manualCurrentPeriod = new URL(req.url).searchParams.get('period') === 'current';
     const period = manualCurrentPeriod
@@ -115,7 +114,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const siteName = process.env.EMAIL_SITE_NAME?.trim() || 'AIDEALSUK';
+    const siteName = await getEmailSiteName();
     const siteUrl = getInsiderSiteUrl();
     const dispatchKey = manualCurrentPeriod
       ? `manual-${randomUUID()}`

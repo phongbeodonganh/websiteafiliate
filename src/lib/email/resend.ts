@@ -1,7 +1,6 @@
 import { Resend } from 'resend';
 
-const DEFAULT_EMAIL_FROM = 'AIDEALSUK Insider <insider@aidealsuk.com>';
-const DEFAULT_EMAIL_REPLY_TO = 'support@aidealsuk.com';
+import { credential, readEnabledIntegration } from '@/lib/integrations/store';
 
 export interface SendEmailInput {
   to: string;
@@ -23,23 +22,26 @@ export class EmailConfigurationError extends Error {
   }
 }
 
-function getEmailConfig() {
-  const apiKey = process.env.RESEND_API?.trim();
-  const from = process.env.EMAIL_FROM?.trim() || DEFAULT_EMAIL_FROM;
-  const replyTo = process.env.EMAIL_REPLY_TO?.trim() || DEFAULT_EMAIL_REPLY_TO;
+async function getEmailConfig() {
+  const record = await readEnabledIntegration('resend', true);
+  const apiKey = record && credential(record, 'apiKey');
+  if (!apiKey || !record?.config.from) throw new EmailConfigurationError('Email service is not configured');
 
-  if (!apiKey) throw new EmailConfigurationError('RESEND_API is not configured');
-
-  return { apiKey, from, replyTo };
+  return { apiKey, from: record.config.from, replyTo: record.config.replyTo || undefined };
 }
 
-export function isResendConfigured() {
-  const apiKey = process.env.RESEND_API?.trim();
-  return Boolean(apiKey);
+export async function isResendConfigured() {
+  const record = await readEnabledIntegration('resend', true);
+  return Boolean(record?.config.from && credential(record, 'apiKey'));
+}
+
+export async function getEmailSiteName() {
+  const record = await readEnabledIntegration('resend');
+  return record?.config.siteName || 'AIDEALSUK';
 }
 
 export async function sendEmailWithResend(input: SendEmailInput) {
-  const { apiKey, from, replyTo } = getEmailConfig();
+  const { apiKey, from, replyTo } = await getEmailConfig();
   const resend = new Resend(apiKey);
   const { data, error } = await resend.emails.send(
     {
@@ -54,13 +56,8 @@ export async function sendEmailWithResend(input: SendEmailInput) {
     input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
   );
 
-  console.log('Resend email response:', {
-    id: data?.id,
-    error,
-  });
-
   if (error || !data?.id) {
-    throw new Error(error?.message || error?.name || 'Resend rejected the email');
+    throw new Error('Resend rejected the email');
   }
 
   return { id: data.id };
@@ -71,7 +68,7 @@ export async function sendEmailBatchWithResend(inputs: BatchEmailInput[], idempo
     throw new Error(`Resend batch must contain between 1 and ${RESEND_BATCH_SIZE} emails`);
   }
 
-  const { apiKey, from, replyTo } = getEmailConfig();
+  const { apiKey, from, replyTo } = await getEmailConfig();
   const resend = new Resend(apiKey);
   const { data, error } = await resend.batch.send(
     inputs.map((input) => ({
@@ -87,7 +84,7 @@ export async function sendEmailBatchWithResend(inputs: BatchEmailInput[], idempo
   );
 
   if (error || !data?.data) {
-    throw new Error(error?.message || error?.name || 'Resend rejected the email batch');
+    throw new Error('Resend rejected the email batch');
   }
 
   return { ids: data.data.map((item) => item.id) };

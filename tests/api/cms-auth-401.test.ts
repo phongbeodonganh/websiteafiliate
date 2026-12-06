@@ -55,6 +55,7 @@ import { PUT as categoryPUT, DELETE as categoryDELETE } from '@/app/api/v1/cms/c
 import { GET as clickLogsGET } from '@/app/api/v1/cms/click-logs/route';
 import { GET as dashboardGET } from '@/app/api/v1/cms/dashboard/route';
 import { POST as insiderSendPOST } from '@/app/api/v1/cms/insider/send-now/route';
+import { GET as integrationsGET, POST as integrationsPOST } from '@/app/api/v1/cms/integrations/route';
 import { GET as insightsGET } from '@/app/api/v1/cms/insights/route';
 import { GET as settingsGET, PUT as settingsPUT } from '@/app/api/v1/cms/settings/route';
 import { GET as subCatsGET, POST as subCatsPOST } from '@/app/api/v1/cms/sub-categories/route';
@@ -212,6 +213,9 @@ const ROUTES: RouteEntry[] = [
 
   // insights: separated guard — `if (!user) 401` then `if (role!=='admin') 403` (403 admin-only applies to the in-role check only)
   { verb: 'GET', routeFile: 'src/app/api/v1/cms/insights/route.ts', path: '/api/v1/cms/insights', expectedNoAuthStatus: 401, hasParamsArg: false, handler: insightsGET },
+
+  { verb: 'GET', routeFile: 'src/app/api/v1/cms/integrations/route.ts', path: '/api/v1/cms/integrations', expectedNoAuthStatus: 401, hasParamsArg: false, handler: integrationsGET },
+  { verb: 'POST', routeFile: 'src/app/api/v1/cms/integrations/route.ts', path: '/api/v1/cms/integrations', expectedNoAuthStatus: 401, hasParamsArg: false, handler: integrationsPOST },
 
   // settings — GET/PUT historically public; plan Task 1 step 3 locks both behind getAuthUser → 401
   { verb: 'GET', routeFile: 'src/app/api/v1/cms/settings/route.ts', path: '/api/v1/cms/settings', expectedNoAuthStatus: 401, hasParamsArg: false, handler: settingsGET },

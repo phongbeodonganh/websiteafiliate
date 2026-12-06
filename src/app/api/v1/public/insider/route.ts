@@ -50,7 +50,7 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!isEmailConfigured()) {
+    if (!await isEmailConfigured()) {
       console.error('Insider API error: email service is not configured');
       return NextResponse.json(
         { status: 'error', message: 'Email service is temporarily unavailable. Please try again later.' },
