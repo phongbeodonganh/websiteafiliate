@@ -23,15 +23,15 @@ function report() {
     program: { status: 'yes', claims: [{ url: TERMS, summary: 'Có chương trình', quote: 'Join our Affiliate Program.' }] },
     commission: { status: 'verified', claims: [{ url: TERMS, summary: '20% mỗi đơn' }] },
     minPay: { status: 'verified', claims: [{ url: NETWORK, summary: 'Ngưỡng rút tiền', scope: 'Theo PartnerStack', amount: 5, currency: 'USD' }] },
-    paymentMethod: { status: 'verified', claims: [{ url: NETWORK, summary: 'PayPal', scope: 'Theo PartnerStack' }] },
-    category: { status: 'verified', claims: [{ url: DIRECTORY, summary: 'Phần mềm tiếp thị' }] },
+    paymentMethod: { status: 'verified', claims: [{ url: NETWORK, summary: 'Có hai phương thức nhận hoa hồng', tags: ['PayPal', 'Stripe'], scope: 'Theo PartnerStack' }] },
+    category: { status: 'verified', claims: [{ url: DIRECTORY, summary: 'Phần mềm tiếp thị', tags: ['SaaS', 'Tiếp thị', 'saas'] }] },
     paidTraffic: { status: 'unknown', claims: [] },
     brandBidding: { status: 'verified', claims: [{ url: TERMS, summary: 'Cấm brand bidding' }] },
     keyTerms: { status: 'verified', claims: [{ url: TERMS, summary: 'Cookie 30 ngày' }] },
   };
 }
 
-function response(policy = report(), markdown = false) {
+function response(policy: Record<string, unknown> = report(), markdown = false) {
   const content = JSON.stringify(policy);
   return Response.json({
     search_metadata: { status: 'Success' },
@@ -106,14 +106,33 @@ describe('POST /api/v1/cms/traffic/domains/[id]/affiliate', () => {
       category: { status: 'verified', claims: [{ source: { url: DIRECTORY, serpApiReferenced: false } }] },
       paidTraffic: { status: 'unknown', claims: [] },
     });
-    expect(data.affiliateSummary.paymentMethod.text).toEqual(['PayPal (Theo PartnerStack)']);
+    expect(data.affiliateSummary.paymentMethod.text).toEqual(['Có hai phương thức nhận hoa hồng (Theo PartnerStack)']);
+    expect(data.affiliateSummary.paymentMethod.tags).toEqual(['PayPal', 'Stripe']);
     const detail = await getDomain(request('/' + id), { params: Promise.resolve({ id }) });
     const detailJson = await detail.json();
     expect(detailJson.data.report).toMatchObject({ overview: trafficFixture.overview });
     expect(detailJson.data.affiliatePolicy).toEqual(data.affiliatePolicy);
     const list = await (await listDomains(request())).json();
     expect(list.data[0].affiliateSummary.category.text).toEqual(['Phần mềm tiếp thị']);
+    expect(list.data[0].affiliateSummary.category.tags).toEqual(['SaaS', 'Tiếp thị']);
     expect(list.data[0]).not.toHaveProperty('affiliatePolicy');
+  });
+
+  it('shows category and payout labels from older saved claims when the wording supports them', async () => {
+    const id = await seedDomain();
+    provider.mockResolvedValueOnce(response({
+      ...report(),
+      category: { status: 'verified', claims: [{ url: TERMS, summary: 'Dịch vụ VPN tập trung vào bảo vệ quyền riêng tư' }] },
+      paymentMethod: { status: 'verified', claims: [
+        { url: NETWORK, summary: 'Chương trình thanh toán hoa hồng qua PayPal và ACH.' },
+        { url: TERMS, summary: 'Chương trình không hỗ trợ Stripe' },
+      ] },
+    }));
+    expect((await scan(id)).status).toBe(200);
+
+    const list = await (await listDomains(request())).json();
+    expect(list.data[0].affiliateSummary.category.tags).toEqual(['VPN', 'Privacy']);
+    expect(list.data[0].affiliateSummary.paymentMethod.tags).toEqual(['PayPal', 'ACH']);
   });
 
   it('uses the environment key and parses a fenced markdown fallback', async () => {

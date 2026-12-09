@@ -32,7 +32,7 @@ const providers = [
 ];
 const refreshError = 'TabAPI đang gặp sự cố.';
 
-async function mockReports(page: Page) {
+async function mockReports(page: Page, rows = [vercel, other]) {
   const configuredKeys = {
     tabApiKey: null,
     serpApiKey: null,
@@ -49,7 +49,7 @@ async function mockReports(page: Page) {
   await page.route('**/api/v1/cms/**', async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === `${base}/domains`) {
-      await route.fulfill({ json: { status: 'success', data: [vercel, other] } });
+      await route.fulfill({ json: { status: 'success', data: rows } });
     } else if (pathname === `${base}/config`) {
       await route.fulfill({
         json: { status: 'success', data: { masked: configuredKeys, source: configuredKeys, months: 3, missing: [] } },
@@ -68,6 +68,53 @@ async function mockReports(page: Page) {
   });
   return { providerRequests, refreshes };
 }
+
+test('domain table shows cached ad counts, affiliate status and expandable policy tags', async ({ page }) => {
+  const { providerRequests } = await mockReports(page, [{
+    ...vercel,
+    affiliateSummary: {
+      scannedAt: '2026-09-02T07:00:00.000Z',
+      program: 'yes',
+      programConflicting: false,
+      category: { status: 'verified', text: ['Dịch vụ phần mềm'], tags: ['SaaS', 'Hosting', 'Domains'] },
+      paymentMethod: { status: 'verified', text: ['PayPal và Wire Transfer'], tags: ['PayPal', 'Wire Transfer'] },
+    },
+  }, {
+    ...other,
+    affiliateSummary: {
+      scannedAt: '2026-09-02T07:00:00.000Z',
+      program: 'unknown',
+      programConflicting: false,
+      category: { status: 'verified', text: ['Dịch vụ VPN tập trung vào quyền riêng tư'], tags: ['VPN', 'Privacy'] },
+      paymentMethod: { status: 'verified', text: ['Cần đăng ký với mạng quản lý chương trình'], tags: [] },
+    },
+  }]);
+  await page.addInitScript((domain) => {
+    localStorage.setItem('traffic_module_loads_v1', JSON.stringify({
+      [domain]: { ads: { loadedAt: Date.now(), externalActive: 0, totalResults: 120, sampleSize: 100 } },
+    }));
+  }, vercel.domain);
+  await page.goto('/admin?tab=traffic');
+
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Số quảng cáo' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Affiliate', exact: true })).toBeVisible();
+  const row = table.getByRole('row').filter({ hasText: vercel.domain });
+  await expect(row.getByText('~120', { exact: true })).toBeVisible();
+  await expect(row.getByText('Có chương trình', { exact: true })).toBeVisible();
+  await expect(row.getByText('SaaS', { exact: true })).toBeVisible();
+  await expect(row.getByText('PayPal', { exact: true })).toBeVisible();
+  await expect(row.getByText('Domains', { exact: true })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Xem thêm 1 nhãn Category' }).click();
+  await expect(row.getByText('Domains', { exact: true })).toBeVisible();
+  const legacyRow = table.getByRole('row').filter({ hasText: other.domain });
+  await expect(legacyRow.getByText('VPN', { exact: true })).toBeVisible();
+  await expect(legacyRow.getByText('Privacy', { exact: true })).toBeVisible();
+  await expect(legacyRow.getByText('Chưa xác minh', { exact: true })).toHaveCount(2);
+  await expect(legacyRow.getByText('Cần đăng ký với mạng quản lý chương trình')).toHaveCount(0);
+  await expect(legacyRow.getByRole('button', { name: 'Xem chi tiết Payment Method' })).toHaveCount(0);
+  expect(providerRequests).toEqual([]);
+});
 
 test('monthly trend and top countries reflow, and month values are readable with the keyboard', async ({ page }) => {
   await mockReports(page);

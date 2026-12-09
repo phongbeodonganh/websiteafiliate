@@ -45,6 +45,9 @@ function scanPrompt(domain: string): string {
     'Trả về một khối code JSON với đủ 8 khóa: program (có chương trình affiliate), commission (tỷ lệ, thời hạn, cách tính), minPay (ngưỡng rút), category (ngành hàng của merchant, ví dụ SaaS hoặc trình tạo website), paymentMethod (phương thức nhận tiền), paidTraffic (PPC), brandBidding (đấu thầu thương hiệu), keyTerms (cookie window và điều khoản khác).',
     'Mỗi khóa là {"status":"verified","claims":[{"summary":"tóm tắt tiếng Việt","scope":null,"url":"URL HTTPS của nguồn","quote":"trích dẫn ngắn nguyên văn hoặc chuỗi rỗng"}]}. status có thể là verified, unknown hoặc conflicting. Riêng program dùng yes, no, unknown hoặc conflicting. Chỉ dùng no khi nguồn nói rõ không có chương trình.',
     'Mỗi claim của minPay thêm amount (số hoặc null) và currency (mã ISO hoặc null). Với ngưỡng hoặc phương thức theo network, ghi scope "Theo <network>" và đính kèm tài liệu network. Tách các quy tắc theo quốc gia hoặc chương trình. Mỗi trường tối đa 4 claim. Dùng {"status":"unknown","claims":[]} nếu chưa có nguồn phù hợp.',
+    'Với category, phân loại sản phẩm chính của domain bằng 1–4 tên ngành ngắn bằng tiếng Anh trong tags của từng claim, ưu tiên ngành cụ thể nhất trước. Ví dụ ["VPN","Privacy"], ["AI","Video"], ["Hosting","Domains"], ["SaaS","Website Builder"]. Tự chọn nhãn phù hợp dựa trên nguồn. Xác định category kể cả khi chưa tìm thấy chương trình affiliate.',
+    'Với paymentMethod, tags chỉ gồm tên các phương thức nhận hoa hồng mà nguồn xác nhận cho chính chương trình đang tra, mỗi phương thức một nhãn, ví dụ ["PayPal","Stripe","Wire Transfer","ACH"]. Chỉ ghi phương thức được hỗ trợ. Tên mạng affiliate, cách đăng ký, phương thức khách hàng thanh toán và ngưỡng rút không phải phương thức nhận hoa hồng. Nếu không xác định được phương thức cụ thể, để tags rỗng và dùng trạng thái unknown nếu không có claim đã xác minh.',
+    'Mỗi claim category hoặc paymentMethod luôn có tags (mảng tối đa 4 nhãn, mỗi nhãn tối đa 32 ký tự). Giữ nguồn, phạm vi và giải thích trong url, scope và summary.',
   ].join('\n');
 }
 
@@ -71,7 +74,7 @@ function extractReport(body: Record<string, unknown>): Record<string, unknown> |
   return null;
 }
 
-function readField(value: unknown, statuses: string[], references: Set<string>) {
+function readField(value: unknown, statuses: string[], references: Set<string>, withTags = false) {
   const field = record(value);
   const status = field?.status;
   if (typeof status !== 'string' || status === 'unknown' || !statuses.includes(status) || !Array.isArray(field?.claims)) {
@@ -91,8 +94,12 @@ function readField(value: unknown, statuses: string[], references: Set<string>) 
     seen.add(identity);
     const amount = claim.amount ?? (field.claims.length === 1 ? field.amount : null);
     const currency = claim.currency ?? (field.claims.length === 1 ? field.currency : null);
+    const tags = withTags && Array.isArray(claim.tags)
+      ? claim.tags.slice(0, 4).map((tag) => textValue(tag, 360)).filter((tag) => tag.length > 0 && tag.length <= 32)
+      : undefined;
     claims.push({
       summary,
+      ...(tags ? { tags } : {}),
       scope,
       source: { url, quote: textValue(claim.quote, 240), serpApiReferenced: references.has(url) },
       amount: typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : null,
@@ -112,8 +119,11 @@ function parsePolicy(report: Record<string, unknown>, body: Record<string, unkno
     claims.map(({ summary, scope, source }) => ({ summary, scope, source }));
   const fieldStatus = (status: string) => status === 'verified' || status === 'conflicting' ? status : 'unknown';
   const field = (key: typeof FIELDS[number]): AffiliateField => {
-    const parsed = readField(report[key], STATUSES, references);
-    return { status: fieldStatus(parsed.status), claims: claimsOnly(parsed.claims) };
+    const parsed = readField(report[key], STATUSES, references, key === 'category' || key === 'paymentMethod');
+    return {
+      status: fieldStatus(parsed.status),
+      claims: parsed.claims.map(({ summary, scope, source, tags }) => ({ summary, scope, source, ...(tags ? { tags } : {}) })),
+    };
   };
   return {
     version: 1,

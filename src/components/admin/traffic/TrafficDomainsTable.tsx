@@ -62,7 +62,7 @@ import {
   type TrafficSortKey,
   type WorkStatus,
 } from './traffic-helpers';
-import { getModuleLoads, type ModuleLoadRecord, type ScreenModule } from './module-loads';
+import { getAdsCreativeCount, getModuleLoads, type ModuleLoadRecord, type ScreenModule } from './module-loads';
 
 interface TrafficDomainsTableProps {
   rows: TrafficRow[];
@@ -110,8 +110,10 @@ type ColumnKey =
   | 'bounce_rate'
   | 'pages_per_visit'
   | 'external_ads'
+  | 'ad_creatives'
   | 'category'
   | 'paymentMethod'
+  | 'affiliate'
   | 'updated'
   | 'actions';
 
@@ -133,8 +135,10 @@ const COLUMNS: ColumnDef[] = [
   { key: 'bounce_rate', label: 'Bounce rate', optional: true, sortable: true },
   { key: 'pages_per_visit', label: 'Trang/phiên', optional: true, sortable: true },
   { key: 'external_ads', label: 'Đối thủ quảng cáo', sortable: true },
+  { key: 'ad_creatives', label: 'Số quảng cáo' },
   { key: 'category', label: 'Category' },
   { key: 'paymentMethod', label: 'Payment Method' },
+  { key: 'affiliate', label: 'Affiliate' },
   { key: 'updated', label: 'Cập nhật', sortable: true },
   { key: 'actions', label: 'Hành động' },
 ];
@@ -212,6 +216,52 @@ function NoDataCell() {
   return <span className="text-slate-600 italic">Không có dữ liệu</span>;
 }
 
+function affiliateProgramStatus(summary: TrafficRow['affiliateSummary']) {
+  if (!summary) return { label: 'Chưa quét', color: 'text-slate-400' };
+  if (summary.programConflicting) return { label: 'Nguồn mâu thuẫn', color: 'text-amber-300' };
+  if (summary.program === 'yes') return { label: 'Có chương trình', color: 'text-emerald-300' };
+  if (summary.program === 'no') return { label: 'Không có chương trình', color: 'text-rose-300' };
+  return { label: 'Chưa xác minh', color: 'text-slate-400' };
+}
+
+function AffiliateTags({ summary, field }: {
+  summary: TrafficRow['affiliateSummary'];
+  field: 'category' | 'paymentMethod';
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const policyField = summary?.[field];
+  const tags = policyField?.tags ?? [];
+  if (!policyField || policyField.status === 'unknown' || tags.length === 0) {
+    return <span className="whitespace-nowrap text-xs text-slate-400">{affiliateListText(summary, field)}</span>;
+  }
+
+  const remaining = tags.length - 2;
+  const tagClass = 'rounded-lg border border-rose-400/40 px-2 py-1 text-xs text-rose-300';
+  return (
+    <div className="min-w-32 max-w-56">
+      {policyField.status === 'conflicting' && (
+        <p className="mb-1 text-xs text-amber-300">Nguồn mâu thuẫn</p>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(expanded ? tags : tags.slice(0, 2)).map((tag) => (
+          <span key={tag} className={tagClass}>{tag}</span>
+        ))}
+        {remaining > 0 && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? `Thu gọn ${field}` : `Xem thêm ${remaining} nhãn ${field}`}
+            className={`${tagClass} cursor-pointer hover:bg-rose-400/10 focus-visible:outline-2 focus-visible:outline-rose-300`}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? 'Thu gọn' : `+${remaining}`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DomainFavicon({ domain }: { domain: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
@@ -251,15 +301,11 @@ function ModuleDots({
     <div className="mt-1 flex items-center gap-1" aria-hidden="true">
       {MODULE_DOT_META.map((meta) => {
         if (meta.key === 'affiliate') {
-          const status = !affiliateSummary ? 'chưa quét'
-            : affiliateSummary.programConflicting ? 'nguồn mâu thuẫn'
-            : affiliateSummary.program === 'unknown' ? 'chưa xác minh'
-            : affiliateSummary.program === 'yes' ? 'có chương trình'
-            : 'không có chương trình';
+          const { label } = affiliateProgramStatus(affiliateSummary);
           return (
             <span
               key={meta.key}
-              title={`Affiliate: ${status}${affiliateSummary ? ` · ${formatDateTime(affiliateSummary.scannedAt)}` : ''}`}
+              title={`Affiliate: ${label}${affiliateSummary ? ` · ${formatDateTime(affiliateSummary.scannedAt)}` : ''}`}
               className={`h-1.5 w-1.5 rounded-full ${affiliateSummary ? meta.color : 'bg-slate-700'}`}
             />
           );
@@ -652,6 +698,12 @@ export default function TrafficDomainsTable({
         return overview?.pages_per_visit == null ? '' : overview.pages_per_visit.toFixed(2);
       case 'external_ads':
         return externalAds[row.domain] != null ? String(externalAds[row.domain]) : '';
+      case 'ad_creatives': {
+        const ads = getAdsCreativeCount(moduleLoads[row.domain]?.ads);
+        return ads ? `${ads.estimated ? '~' : ''}${ads.count}` : '';
+      }
+      case 'affiliate':
+        return affiliateProgramStatus(row.affiliateSummary).label;
       case 'category':
       case 'paymentMethod': {
         // Spreadsheet applications can execute formulas in quoted CSV cells.
@@ -756,11 +808,23 @@ export default function TrafficDomainsTable({
           </span>
         );
       }
-      case 'category':
-      case 'paymentMethod': {
-        const text = affiliateListText(row.affiliateSummary, key);
-        return <span className="block max-w-56 truncate text-slate-300" title={text}>{text}</span>;
+      case 'ad_creatives': {
+        const ads = getAdsCreativeCount(moduleLoads[row.domain]?.ads);
+        return ads ? (
+          <span className="tabular-nums" title={ads.estimated ? 'Tổng số mẫu quảng cáo ước tính từ Google Ads Transparency' : 'Số mẫu quảng cáo trong kết quả đã tải'}>
+            {ads.estimated ? '~' : ''}{formatNumber(ads.count)}
+          </span>
+        ) : (
+          <span className="text-slate-500" title="Mở tab Ads để tải số mẫu quảng cáo">—</span>
+        );
       }
+      case 'affiliate': {
+        const { label, color } = affiliateProgramStatus(row.affiliateSummary);
+        return <span className={`whitespace-nowrap rounded-md bg-slate-800/60 px-2 py-1 text-xs ${color}`}>{label}</span>;
+      }
+      case 'category':
+      case 'paymentMethod':
+        return <AffiliateTags summary={row.affiliateSummary} field={key} />;
       case 'updated':
         return (
           <span
@@ -814,7 +878,7 @@ export default function TrafficDomainsTable({
   }
 
   const alignClass = (key: ColumnKey) =>
-    key === 'domain' || key === 'category' || key === 'paymentMethod' ? 'text-left' : 'text-right';
+    key === 'domain' || key === 'category' || key === 'paymentMethod' || key === 'affiliate' ? 'text-left' : 'text-right';
 
   return (
     <div className="space-y-4">

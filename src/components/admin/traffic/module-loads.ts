@@ -8,6 +8,7 @@
 // client-visible memory of a past load (per-browser by design).
 
 import type { TrafficRow } from './traffic-helpers';
+import type { AdsResponse } from '@/types/traffic';
 
 export type ScreenModule = 'traffic' | 'backlink' | 'ads' | 'affiliate';
 
@@ -16,6 +17,9 @@ export interface ModuleLoadRecord {
   loadedAt: number;
   /** For 'ads': external-active advertiser count from the cached response. */
   externalActive?: number;
+  /** For 'ads': estimated total from the provider and exact size of the loaded sample. */
+  totalResults?: number | null;
+  sampleSize?: number;
 }
 
 const STORAGE_KEY = 'traffic_module_loads_v1';
@@ -57,12 +61,24 @@ export function getAdsExternalActive(domain: string): number | null {
   return typeof record?.externalActive === 'number' ? record.externalActive : null;
 }
 
-export function recordAdsInsight(domain: string, externalActive: number): void {
+export function recordAdsInsight(domain: string, ads: Pick<AdsResponse, 'external_active' | 'total_results' | 'sample_size'>): void {
   const store = readStore();
   const entry = store[domain] ?? {};
-  entry.ads = { loadedAt: Date.now(), externalActive };
+  entry.ads = {
+    loadedAt: Date.now(),
+    externalActive: ads.external_active,
+    totalResults: ads.total_results,
+    sampleSize: ads.sample_size,
+  };
   store[domain] = entry;
   writeStore(store);
+}
+
+export function getAdsCreativeCount(record: ModuleLoadRecord | undefined): { count: number; estimated: boolean } | null {
+  if (record?.totalResults != null) {
+    return { count: record.totalResults, estimated: record.totalResults > 0 };
+  }
+  return record?.sampleSize == null ? null : { count: record.sampleSize, estimated: false };
 }
 
 /** Traffic dot is lit straight from the persisted report — no localStorage. */

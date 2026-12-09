@@ -75,9 +75,10 @@ export function trafficWorkspaceHref(id: string, view: TrafficWorkspaceView = 'o
 
 export function affiliateListText(summary: AffiliatePolicySummary | null | undefined, field: 'category' | 'paymentMethod'): string {
   if (!summary) return 'Chưa quét';
-  const { status, text } = summary[field];
-  if (status === 'unknown') return 'Chưa xác minh';
-  return status === 'conflicting' ? `Nguồn mâu thuẫn · ${text.join(' · ')}` : text.join(' · ');
+  const { status, tags } = summary[field];
+  const labels = tags?.join(' · ');
+  if (status === 'conflicting') return labels ? `Nguồn mâu thuẫn · ${labels}` : 'Nguồn mâu thuẫn';
+  return labels && status === 'verified' ? labels : 'Chưa xác minh';
 }
 
 export type TrafficConfigKey =

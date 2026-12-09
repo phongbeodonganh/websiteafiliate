@@ -93,7 +93,7 @@ describe('Ads workspace', () => {
     expect(source).toContain('controller.abort()');
     expect(source).toContain('dialog.confirm(');
     expect(source).toContain("query.set('no_cache', 'true')");
-    expect(source).toContain('recordAdsInsight(domain, result.data.external_active)');
+    expect(source).toContain('recordAdsInsight(domain, result.data)');
     expect(source).toContain('Mẫu trước vẫn đang hiển thị.');
     expect(browser).toContain('filterAdsCreatives(data.creatives, filters, data.sampled_at)');
     expect(browser).toContain('filtered.filter(');

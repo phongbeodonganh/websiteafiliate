@@ -9,7 +9,7 @@
 
 import { useState } from 'react';
 import { KeyRound, Loader2, X } from 'lucide-react';
-import { trafficFetch, type TrafficConfigData, type TrafficConfigKey } from './traffic-helpers';
+import { trafficFetch, type TrafficConfigData } from './traffic-helpers';
 
 interface TrafficSettingsCardProps {
   config: TrafficConfigData | null;
@@ -17,29 +17,39 @@ interface TrafficSettingsCardProps {
   onToast: (type: 'success' | 'error', text: string) => void;
 }
 
+type SettingsKey = 'tabApiKey' | 'serpApiKey' | 'seRankingApiKey';
+
 interface FieldSpec {
-  key: TrafficConfigKey;
+  key: SettingsKey;
   label: string;
+  description: string;
   placeholder: string;
-  secret: boolean;
 }
 
 const FIELDS: FieldSpec[] = [
-  { key: 'tabApiKey', label: 'TabAPI key', placeholder: 'Dán TabAPI key mới', secret: true },
-  { key: 'serpApiKey', label: 'SerpApi key', placeholder: 'Dán SerpApi key mới', secret: true },
-  { key: 'whoisApiKey', label: 'WhoisXML key', placeholder: 'Dán WhoisXML key mới', secret: true },
-  { key: 'seRankingApiKey', label: 'SE Ranking key', placeholder: 'Dán SE Ranking key mới', secret: true },
   {
-    key: 'trustpilotScraperUrl',
-    label: 'Trustpilot scraper URL',
-    placeholder: 'https://scraper.example.com',
-    secret: false,
+    key: 'tabApiKey',
+    label: 'TabAPI key',
+    description: 'Cung cấp lượt truy cập ước tính theo tháng, nguồn traffic, quốc gia và thứ hạng cho bảng Domains và tab Traffic. API tên miền giới thiệu cũng dùng key này để tra backlink.',
+    placeholder: 'Dán TabAPI key mới',
+  },
+  {
+    key: 'serpApiKey',
+    label: 'SerpApi key',
+    description: 'Lấy mẫu quảng cáo và thông tin nhà quảng cáo từ Google Ads Transparency trong tab Ads. Nút Quét chính sách trong Overview dùng cùng key để tìm chương trình affiliate, hoa hồng và phương thức nhận tiền qua Gemini.',
+    placeholder: 'Dán SerpApi key mới',
+  },
+  {
+    key: 'seRankingApiKey',
+    label: 'SE Ranking key',
+    description: 'Tùy chọn. Tải từ khóa quảng cáo, mẫu quảng cáo tìm kiếm và trang đích ở thị trường Mỹ trong phần Quảng cáo từ SE Ranking của tab Ads.',
+    placeholder: 'Dán SE Ranking key mới',
   },
 ];
 
 const MONTH_OPTIONS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
-function SourceChip({ source }: { source: TrafficConfigData['source'][TrafficConfigKey] }) {
+function SourceChip({ source }: { source: TrafficConfigData['source'][SettingsKey] }) {
   if (source === 'db') {
     return (
       <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
@@ -62,34 +72,20 @@ function SourceChip({ source }: { source: TrafficConfigData['source'][TrafficCon
 }
 
 export default function TrafficSettingsCard({ config, onSaved, onToast }: TrafficSettingsCardProps) {
-  const [values, setValues] = useState<Record<TrafficConfigKey, string>>({
-    tabApiKey: '',
-    serpApiKey: '',
-    whoisApiKey: '',
-    seRankingApiKey: '',
-    trustpilotScraperUrl: '',
-  });
-  const [cleared, setCleared] = useState<Record<TrafficConfigKey, boolean>>({
-    tabApiKey: false,
-    serpApiKey: false,
-    whoisApiKey: false,
-    seRankingApiKey: false,
-    trustpilotScraperUrl: false,
-  });
+  const [values, setValues] = useState<Partial<Record<SettingsKey, string>>>({});
+  const [cleared, setCleared] = useState<Partial<Record<SettingsKey, boolean>>>({});
   const [monthsOverride, setMonthsOverride] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // The select follows the saved config until the user explicitly overrides it.
   const months = monthsOverride ?? String(config?.months ?? 3);
 
-  const anyConfigured = Boolean(config && config.missing.length < 5);
-
-  function setValue(key: TrafficConfigKey, value: string) {
+  function setValue(key: SettingsKey, value: string) {
     setValues((prev) => ({ ...prev, [key]: value }));
     if (value !== '') setCleared((prev) => ({ ...prev, [key]: false }));
   }
 
-  function clearField(key: TrafficConfigKey) {
+  function clearField(key: SettingsKey) {
     setValues((prev) => ({ ...prev, [key]: '' }));
     setCleared((prev) => ({ ...prev, [key]: true }));
   }
@@ -98,8 +94,9 @@ export default function TrafficSettingsCard({ config, onSaved, onToast }: Traffi
     if (saving) return;
     const payload: Record<string, unknown> = {};
     for (const field of FIELDS) {
+      const value = values[field.key]?.trim();
       if (cleared[field.key]) payload[field.key] = '';
-      else if (values[field.key].trim() !== '') payload[field.key] = values[field.key].trim();
+      else if (value) payload[field.key] = value;
     }
     const parsedMonths = Number(months);
     if (Number.isInteger(parsedMonths) && parsedMonths >= 3 && parsedMonths <= 12) {
@@ -119,8 +116,8 @@ export default function TrafficSettingsCard({ config, onSaved, onToast }: Traffi
     if (result.ok && result.data?.status === 'success') {
       onSaved(result.data.data);
       onToast('success', 'Đã lưu cấu hình traffic');
-      setValues({ tabApiKey: '', serpApiKey: '', whoisApiKey: '', seRankingApiKey: '', trustpilotScraperUrl: '' });
-      setCleared({ tabApiKey: false, serpApiKey: false, whoisApiKey: false, seRankingApiKey: false, trustpilotScraperUrl: false });
+      setValues({});
+      setCleared({});
       setMonthsOverride(null);
     } else {
       onToast('error', result.ok ? 'Không thể lưu cấu hình traffic.' : result.message);
@@ -136,11 +133,7 @@ export default function TrafficSettingsCard({ config, onSaved, onToast }: Traffi
         </div>
         <div className="min-w-0">
           <h3 className="font-medium text-white text-sm">Cấu hình API</h3>
-          <p className="text-xs text-slate-500 truncate">
-            {anyConfigured
-              ? 'Đã cấu hình một phần hoặc toàn bộ key — chỉnh sửa hoặc xóa khi cần.'
-              : 'Nhập các key API để bật Traffic Intelligence.'}
-          </p>
+          <p className="text-xs text-slate-400">Cấu hình các dịch vụ cho loại báo cáo bạn cần.</p>
         </div>
       </div>
 
@@ -156,22 +149,26 @@ export default function TrafficSettingsCard({ config, onSaved, onToast }: Traffi
                 </label>
                 <div className="flex items-center gap-2">
                   {masked && (
-                    <span className="font-mono text-[10px] text-slate-500" title="Giá trị đã lưu (được che)">
+                    <span className="break-all font-mono text-[10px] text-slate-500" title="Giá trị đã lưu (được che)">
                       {masked}
                     </span>
                   )}
                   <SourceChip source={source} />
                 </div>
               </div>
+              <p id={`traffic-${field.key}-description`} className="mb-2 max-w-3xl text-xs leading-relaxed text-slate-400">
+                {field.description}
+              </p>
               <div className="flex items-center gap-2">
                 <input
                   id={`traffic-${field.key}`}
-                  type={field.secret ? 'password' : 'text'}
-                  value={values[field.key]}
+                  aria-describedby={`traffic-${field.key}-description`}
+                  type="password"
+                  value={values[field.key] ?? ''}
                   onChange={(e) => setValue(field.key, e.target.value)}
                   placeholder={field.placeholder}
                   autoComplete="off"
-                  className="flex-1 bg-slate-950/60 border border-slate-700/60 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500/50 transition-colors font-mono"
+                  className="min-w-0 flex-1 bg-slate-950/60 border border-slate-700/60 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500/50 transition-colors font-mono"
                 />
                 <button
                   type="button"
@@ -192,8 +189,12 @@ export default function TrafficSettingsCard({ config, onSaved, onToast }: Traffi
           <label htmlFor="traffic-months" className="text-xs font-semibold text-slate-300 block mb-1.5">
             Số tháng dữ liệu
           </label>
+          <p id="traffic-months-description" className="mb-2 text-xs leading-relaxed text-slate-400">
+            Số tháng lịch sử yêu cầu từ TabAPI khi thêm domain hoặc làm mới báo cáo Traffic.
+          </p>
           <select
             id="traffic-months"
+            aria-describedby="traffic-months-description"
             value={months}
             onChange={(e) => setMonthsOverride(e.target.value)}
             className="bg-slate-950/60 border border-slate-700/60 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500/50 transition-colors cursor-pointer"

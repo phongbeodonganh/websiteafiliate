@@ -138,10 +138,13 @@ describe('Task 1 — TrafficSettingsCard contract (TRF-01)', () => {
     expect(source).not.toContain('config.value');
   });
 
-  it('key inputs are password-typed; the scraper URL is a plain text input', () => {
-    expect(source.indexOf("type={field.secret ? 'password' : 'text'}")).toBeGreaterThan(-1);
-    expect(source.indexOf("secret: true")).toBeGreaterThan(-1);
-    expect(source.indexOf("secret: false")).toBeGreaterThan(-1);
+  it('shows password fields for the providers available in the workspace', () => {
+    expect(source).toContain('type="password"');
+    expect(Array.from(source.matchAll(/key: '(\w+)'/g), ([, key]) => key)).toEqual([
+      'tabApiKey',
+      'serpApiKey',
+      'seRankingApiKey',
+    ]);
   });
 
   it('every field has an explicit clear button (mirror gemini UX "Để trống nếu không đổi")', () => {
@@ -304,7 +307,7 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
     expect(source.indexOf('colSpan={columnCount}')).toBeGreaterThan(-1);
   });
 
-  it('renders the 10 screening columns + 4 optional columns with Vietnamese headers', () => {
+  it('renders the default screening columns and four optional columns', () => {
     for (const header of [
       'Domain',
       'Lượt truy cập/tháng',
@@ -312,8 +315,10 @@ describe('Task 2 — TrafficDomainsTable contract (TRF-02, TRF-04, screening rew
       'Thị trường chính',
       'Cơ cấu traffic',
       'Đối thủ quảng cáo',
+      'Số quảng cáo',
       'Category',
       'Payment Method',
+      'Affiliate',
       'Cập nhật',
       'Hành động',
       // Ẩn mặc định, bật qua "Chọn cột"

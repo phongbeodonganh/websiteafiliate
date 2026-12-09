@@ -72,7 +72,7 @@ function GoogleAdsWorkspace({ domain }: { domain: string }) {
       setError({ code: null, message: 'Không thể tải mẫu quảng cáo cho tên miền này.' });
     } else {
       setData(result.data);
-      recordAdsInsight(domain, result.data.external_active);
+      recordAdsInsight(domain, result.data);
     }
     setPending(false);
   }, [domain]);
