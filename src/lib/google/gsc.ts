@@ -1,4 +1,5 @@
 import type { SearchReport } from './auth';
+import { googleRequest, readGoogle } from './provider';
 
 export interface GscPagePerformance {
   page: string;
@@ -49,7 +50,7 @@ async function querySearchAnalytics({ siteUrl, client }: SearchReport, params: {
   dimensions: string[];
   rowLimit?: number;
 }): Promise<RawGscRow[]> {
-  const res = await client.searchanalytics.query({
+  const res = await readGoogle(() => client.searchanalytics.query({
     siteUrl,
     requestBody: {
       startDate: params.startDate,
@@ -57,7 +58,7 @@ async function querySearchAnalytics({ siteUrl, client }: SearchReport, params: {
       dimensions: params.dimensions,
       rowLimit: params.rowLimit ?? 1000,
     },
-  });
+  }, googleRequest), 'Google Search Console');
 
   return (res.data.rows || []).map((row) => ({
     keys: row.keys || [],

@@ -1,4 +1,5 @@
 import type { AnalyticsReport } from './auth';
+import { googleRequest, readGoogle } from './provider';
 
 export interface Ga4PageMetric {
   pagePath: string;
@@ -8,7 +9,7 @@ export interface Ga4PageMetric {
 }
 
 export async function getGa4PageMetrics({ client, property }: AnalyticsReport, startDate: string, endDate: string): Promise<Ga4PageMetric[]> {
-  const res = await client.properties.runReport({
+  const res = await readGoogle(() => client.properties.runReport({
     property,
     requestBody: {
       dateRanges: [{ startDate, endDate }],
@@ -16,7 +17,7 @@ export async function getGa4PageMetrics({ client, property }: AnalyticsReport, s
       metrics: [{ name: 'screenPageViews' }, { name: 'sessions' }, { name: 'activeUsers' }],
       limit: '5000',
     },
-  });
+  }, googleRequest), 'Google Analytics Data');
 
   const rows = res.data.rows || [];
   return rows.map((row) => ({

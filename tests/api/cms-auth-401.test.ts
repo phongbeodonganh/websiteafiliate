@@ -29,7 +29,7 @@
  * when you add a route; do not exclude.
  */
 import { describe, expect, it, beforeEach } from 'vitest';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import jwt from 'jsonwebtoken';
 import { blacklistToken } from '@/lib/tokenBlacklist';
@@ -56,6 +56,7 @@ import { GET as clickLogsGET } from '@/app/api/v1/cms/click-logs/route';
 import { GET as dashboardGET } from '@/app/api/v1/cms/dashboard/route';
 import { POST as insiderSendPOST } from '@/app/api/v1/cms/insider/send-now/route';
 import { GET as integrationsGET, POST as integrationsPOST } from '@/app/api/v1/cms/integrations/route';
+import { GET as googleIntegrationGET, POST as googleIntegrationPOST } from '@/app/api/v1/cms/integrations/google/route';
 import { GET as insightsGET } from '@/app/api/v1/cms/insights/route';
 import { GET as settingsGET, PUT as settingsPUT } from '@/app/api/v1/cms/settings/route';
 import { GET as subCatsGET, POST as subCatsPOST } from '@/app/api/v1/cms/sub-categories/route';
@@ -216,6 +217,8 @@ const ROUTES: RouteEntry[] = [
 
   { verb: 'GET', routeFile: 'src/app/api/v1/cms/integrations/route.ts', path: '/api/v1/cms/integrations', expectedNoAuthStatus: 401, hasParamsArg: false, handler: integrationsGET },
   { verb: 'POST', routeFile: 'src/app/api/v1/cms/integrations/route.ts', path: '/api/v1/cms/integrations', expectedNoAuthStatus: 401, hasParamsArg: false, handler: integrationsPOST },
+  { verb: 'GET', routeFile: 'src/app/api/v1/cms/integrations/google/route.ts', path: '/api/v1/cms/integrations/google', expectedNoAuthStatus: 401, hasParamsArg: false, handler: googleIntegrationGET },
+  { verb: 'POST', routeFile: 'src/app/api/v1/cms/integrations/google/route.ts', path: '/api/v1/cms/integrations/google', expectedNoAuthStatus: 401, hasParamsArg: false, handler: googleIntegrationPOST },
 
   // settings — GET/PUT historically public; plan Task 1 step 3 locks both behind getAuthUser → 401
   { verb: 'GET', routeFile: 'src/app/api/v1/cms/settings/route.ts', path: '/api/v1/cms/settings', expectedNoAuthStatus: 401, hasParamsArg: false, handler: settingsGET },
@@ -285,10 +288,7 @@ function globRouteFiles(rootRel: string): string[] {
 
 /** Read a route.ts source and extract its exported verb handler names. */
 function verbsInRouteFile(routeFileRel: string): string[] {
-  // Lazy require — only used inside the inventory assertions.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const fs = require('node:fs');
-  const src = fs.readFileSync(join(process.cwd(), routeFileRel), 'utf8');
+  const src = readFileSync(join(process.cwd(), routeFileRel), 'utf8');
   const matches = [...src.matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|DELETE|PATCH)\s*\(/g)];
   const verbs = matches.map((m) => m[1]);
   return verbs.filter((v, i, a) => a.indexOf(v) === i).sort();
@@ -333,7 +333,6 @@ describe('AUTH-01 — every CMS route rejects an unauthenticated request (no Aut
   for (const route of ROUTES) {
     it(`${route.verb} ${route.routeFile} → ${route.expectedNoAuthStatus} without a token`, async () => {
       const req = unauthenticatedRequest(route.verb, route.path);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const res = route.hasParamsArg
         ? await route.handler(req, paramsArg())
         : await route.handler(req);

@@ -18,7 +18,7 @@ interface ExistingRecord {
   comment?: string;
   data?: DnsRecord['data'];
 }
-interface Zone { id: string; name: string; status: string }
+interface Zone { id: string; name: string; status: string; name_servers?: string[] }
 export interface DnsChange extends DnsRecord {
   zoneId: string;
   action: 'add' | 'keep' | 'conflict';
@@ -39,7 +39,11 @@ export async function providerRequest<T>(provider: 'Cloudflare' | 'Resend', toke
     throw new IntegrationError(provider + ' could not be reached. Try the action again.', 502);
   }
   if (!response.ok) {
+    if (provider === 'Cloudflare' && response.status === 401) {
+      throw new IntegrationError('Cloudflare authentication failed. Replace the API token in Integrations.');
+    }
     if (response.status === 401 || response.status === 403) {
+      if (provider === 'Cloudflare') throw new IntegrationError('Cloudflare denied access. Give the token Zone Read and DNS Edit permissions for this zone.');
       throw new IntegrationError(provider + ' denied access. Check the credential and its permissions.');
     }
     if (response.status === 429) throw new IntegrationError(provider + ' rate limit reached. Try again shortly.', 429);
@@ -151,7 +155,7 @@ function recordMarker(kind: string, record: DnsRecord) {
   return 'Integration dashboard ' + createHash('sha256').update(key).digest('hex').slice(0, 24);
 }
 
-export async function applyDnsPreview(token: string, record: IntegrationRecord, preview: DnsChange[], approved: string) {
+export async function applyDnsPreview(token: string, record: IntegrationRecord, preview: DnsChange[], approved: string, rememberExisting = false) {
   if (record.previewHash !== approved || approved !== dnsPreviewHash(record, preview)) {
     throw new IntegrationError('The DNS preview changed. Generate and review a fresh preview.', 409);
   }
@@ -162,7 +166,7 @@ export async function applyDnsPreview(token: string, record: IntegrationRecord, 
     const current = await recordsAt(token, zoneId, dns.name);
     const actual = classifyDnsChange(dns, current);
     const comment = recordMarker(record._id, dns);
-    const managed = current.find((item) => item.comment === comment && matches(dns, item));
+    const managed = current.find((item) => (rememberExisting || item.comment === comment) && matches(dns, item));
     if (managed) await addCreatedRecord(record, zoneId, managed.id);
     if (actual === 'keep' && (action === 'add' || action === 'keep')) continue;
     if (actual !== 'add' || action !== 'add') {

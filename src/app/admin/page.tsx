@@ -289,6 +289,7 @@ export default function AdminDashboardPage() {
   const [insightsData, setInsightsData] = useState<any>(null);
   const [insightsConfigured, setInsightsConfigured] = useState<boolean | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsNotice, setInsightsNotice] = useState('');
   const [insightsDays, setInsightsDays] = useState(28);
   // Traffic Intelligence (Phase 06) State
   const [trafficConfig, setTrafficConfig] = useState<TrafficConfigData | null>(null);
@@ -845,15 +846,23 @@ export default function AdminDashboardPage() {
   const loadInsightsData = (force = false, days = insightsDays) => {
     const token = localStorage.getItem('token');
     setInsightsLoading(true);
+    setInsightsNotice('');
     const params = new URLSearchParams({ days: String(days) });
     if (force) params.set('force', 'true');
     fetch(`/api/v1/cms/insights?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.json())
       .then((d) => {
-        if (d.status !== 'success') return;
+        if (d.status !== 'success') {
+          setInsightsData(null);
+          setInsightsNotice(d.message || 'Google reporting could not be loaded.');
+          return;
+        }
         setInsightsConfigured(d.configured);
         setInsightsData(d.data);
+        if (d.stale) setInsightsNotice('Google reporting is temporarily unavailable. Showing the last saved report.');
+        else if (d.warning) setInsightsNotice(d.warning);
       })
+      .catch(() => setInsightsNotice('Could not reach the server. Try refreshing again.'))
       .finally(() => setInsightsLoading(false));
   };
 
@@ -1527,6 +1536,8 @@ export default function AdminDashboardPage() {
             </button>
           </div>
         </div>
+
+        {insightsNotice && <p role="status" className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 text-sm text-amber-200">{insightsNotice}</p>}
 
         {insightsConfigured === false && (
           <div className="bg-amber-500/5 border border-amber-500/20 rounded-2xl p-6 flex items-start gap-4">
@@ -3611,28 +3622,28 @@ export default function AdminDashboardPage() {
       </div>
 
       {previewArticle === null && (
-        <div className="relative z-10 flex h-screen overflow-hidden">
+        <div className="relative z-10 flex h-dvh overflow-hidden">
           {/* Sidebar */}
-          <aside className="w-64 bg-[#0a0a0c]/80 backdrop-blur-xl border-r border-slate-800/60 flex flex-col shadow-2xl">
-            <div className="h-20 flex items-center px-6 border-b border-slate-800/60">
-              <Link href="/" className="text-xl font-bold tracking-tighter text-white flex items-center gap-2">
+          <aside className="w-14 shrink-0 bg-[#0a0a0c]/80 backdrop-blur-xl border-r border-slate-800/60 flex flex-col shadow-2xl md:w-64">
+            <div className="h-16 flex shrink-0 items-center justify-center border-b border-slate-800/60 md:h-20 md:justify-start md:px-6">
+              <Link href="/" aria-label="Affiliate Pro home" className="text-xl font-bold tracking-tighter text-white flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-300 to-yellow-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
                   <span className="text-slate-900 font-bold text-lg">A</span>
                 </div>
-                AFFILIATE<span className="text-amber-400 font-light">PRO</span>
+                <span className="hidden md:inline">AFFILIATE<span className="text-amber-400 font-light">PRO</span></span>
               </Link>
             </div>
 
-            <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto custom-scrollbar">
+            <nav aria-label="Admin sections" className="flex-1 space-y-2 overflow-y-auto px-1.5 py-4 custom-scrollbar md:px-4 md:py-6">
               <NavItem id="dashboard" icon={LayoutDashboard} label="Dashboard" active={activeTab === "dashboard" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "dashboard" })} currentUser={currentUser} />
-              <div className="pt-4 pb-2 px-4 text-[10px] font-bold text-slate-600 uppercase tracking-widest">Content</div>
+              <div className="hidden pt-4 pb-2 px-4 text-[10px] font-bold text-slate-600 uppercase tracking-widest md:block">Content</div>
               <NavItem id="articles" icon={FileText} label="Article Management" active={activeTab === "articles" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "articles" })} currentUser={currentUser} />
 
               {currentUser.role === 'admin' && (
                 <>
                   <NavItem id="insights" icon={TrendingUp} label="SEO Insights" active={activeTab === "insights" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "insights" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="traffic" icon={Globe} label="Traffic Intelligence" active={activeTab === "traffic" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "traffic" })} currentUser={currentUser} requiredRole="admin" />
-                  <div className="pt-4 pb-2 px-4 text-[10px] font-bold text-slate-600 uppercase tracking-widest">System (Admin)</div>
+                  <div className="hidden pt-4 pb-2 px-4 text-[10px] font-bold text-slate-600 uppercase tracking-widest md:block">System (Admin)</div>
                   <NavItem id="subscribers" icon={Mail} label="Insider" active={activeTab === "subscribers" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "subscribers" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="categories" icon={FolderTree} label="Categories" active={activeTab === "categories" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "categories" })} currentUser={currentUser} requiredRole="admin" />
                   <NavItem id="users" icon={Users} label="Team Members" active={activeTab === "users" && !editingArticle && !previewArticle} onClick={() => navigate({ tab: "users" })} currentUser={currentUser} requiredRole="admin" />
@@ -3644,7 +3655,7 @@ export default function AdminDashboardPage() {
               )}
             </nav>
 
-            <div className="p-4 border-t border-slate-800/60 bg-slate-950/30">
+            <div className="hidden p-4 border-t border-slate-800/60 bg-slate-950/30 md:block">
               <div className="flex items-center gap-3 px-4 py-3 bg-slate-900/80 rounded-xl border border-slate-800">
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-400 to-yellow-600 text-slate-950 flex items-center justify-center font-bold shadow-inner">
                   {currentUser.avatar || currentUser.username[0].toUpperCase()}
@@ -3658,8 +3669,8 @@ export default function AdminDashboardPage() {
           </aside>
 
           {/* Main Area */}
-          <main className="flex-1 flex flex-col overflow-hidden">
-            <header className="h-20 bg-[#0a0a0c]/50 backdrop-blur-md border-b border-slate-800/60 flex items-center justify-between px-8 relative z-20">
+          <main className="min-w-0 flex-1 flex flex-col overflow-hidden">
+            <header className="h-16 shrink-0 bg-[#0a0a0c]/50 backdrop-blur-md border-b border-slate-800/60 flex items-center justify-between px-3 relative z-20 md:h-20 md:px-8">
               <div className="flex items-center gap-4 text-slate-400 w-1/2">
                 <div className="relative w-full max-w-md hidden md:block">
                   <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -3671,7 +3682,7 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-6">
+              <div className="flex shrink-0 items-center gap-3 md:gap-6">
                 <Link href="/" target="_blank" className="text-xs text-slate-400 hover:text-amber-400 flex items-center gap-1">
                   Public Website <Globe size={14} />
                 </Link>
@@ -3682,7 +3693,7 @@ export default function AdminDashboardPage() {
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto p-6 md:p-8 custom-scrollbar">
+            <div className="flex-1 overflow-y-auto p-3 sm:p-6 md:p-8 custom-scrollbar">
               <div className="max-w-7xl mx-auto">{renderContent()}</div>
             </div>
           </main>
@@ -4861,12 +4872,15 @@ const NavItem = ({ icon: Icon, label, active, onClick, requiredRole, currentUser
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 font-medium text-sm cursor-pointer ${active
+      title={label}
+      aria-current={active ? 'page' : undefined}
+      className={`flex w-full items-center justify-center gap-3 rounded-xl px-2 py-3 text-sm font-medium transition-all duration-300 cursor-pointer md:justify-start md:px-4 ${active
         ? 'bg-gradient-to-r from-amber-500/15 to-transparent text-amber-400 border border-amber-500/20 shadow-[0_0_15px_rgba(251,191,36,0.05)]'
         : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
         }`}
     >
-      <Icon size={18} className={active ? 'text-amber-400' : 'text-slate-500'} /> {label}
+      <Icon size={18} aria-hidden className={active ? 'text-amber-400' : 'text-slate-500'} />
+      <span className="sr-only md:not-sr-only">{label}</span>
     </button>
   );
 };

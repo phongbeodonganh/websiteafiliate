@@ -1,5 +1,6 @@
 export const integrationKinds = ['resend', 'search-console', 'analytics'] as const;
-export type IntegrationKind = typeof integrationKinds[number];
+export type DashboardIntegrationKind = typeof integrationKinds[number];
+export type IntegrationKind = DashboardIntegrationKind | 'google-account';
 
 export const integrationFields = {
   resend: {
@@ -14,11 +15,15 @@ export const integrationFields = {
     values: ['measurementId', 'propertyId'],
     secrets: ['serviceAccount'],
   },
+  'google-account': {
+    values: ['clientId', 'method'],
+    secrets: ['clientSecret'],
+  },
 } as const;
 
 export type IntegrationValues = Record<string, string>;
 
-export function isIntegrationKind(value: unknown): value is IntegrationKind {
+export function isIntegrationKind(value: unknown): value is DashboardIntegrationKind {
   return integrationKinds.some((kind) => kind === value);
 }
 

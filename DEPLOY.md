@@ -108,7 +108,7 @@ R2_PUBLIC_URL="https://media.aidealsuk.com"
 >
 > Riêng khối R2 thì **dùng chung giá trị** với máy local (cùng 1 bucket Cloudflare, không phải sinh riêng) — chỉ copy nguyên từ `.env.local` ở máy Windows sang.
 
-Configure Resend, Cloudflare DNS, Search Console, and GA4 from **Admin → Integrations**. Generate the encryption key with `openssl rand -hex 32` and keep it with your infrastructure secrets. For an existing deployment, run the [integration migration](docs/integrations/SETUP.md) before switching the application to this version.
+Configure Resend, Cloudflare DNS, Search Console, and GA4 from **Admin → Integrations**. Generate the encryption key with `openssl rand -hex 32` and keep it with your infrastructure secrets. Existing integration records work with this release. The optional importer is for deployments that still use the pre-Integrations configuration. [Integration setup and legacy import](docs/integrations/SETUP.md)
 
 ## 6. MongoDB Atlas — whitelist IP của VPS
 

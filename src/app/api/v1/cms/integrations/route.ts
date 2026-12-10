@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getAuthUser } from '@/lib/auth';
-import { UserModel } from '@/lib/db/models';
+import { requireIntegrationAdmin } from '@/lib/integrations/admin';
 import { integrationKinds, isIntegrationKind } from '@/lib/integrations/fields';
 import { runGoogleAction } from '@/lib/integrations/google-actions';
 import { integrationActions, runResendAction, type IntegrationAction } from '@/lib/integrations/resend-actions';
@@ -11,15 +10,6 @@ function respond(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-async function requireAdmin(req: Request) {
-  const user = await getAuthUser(req);
-  if (!user) throw new IntegrationError('Sign in to manage integrations.', 401);
-  // Check the current role because existing sessions carry a role claim.
-  if (!await UserModel.exists({ _id: String(user.userId), role: 'admin', status: 'active' })) {
-    throw new IntegrationError('Only administrators can manage integrations.', 403);
-  }
-}
-
 function failure(error: unknown) {
   if (error instanceof IntegrationError) return respond({ status: 'error', message: error.message }, error.status);
   return respond({ status: 'error', message: 'Could not complete the integration action. Try again.' }, 500);
@@ -27,7 +17,7 @@ function failure(error: unknown) {
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
+    await requireIntegrationAdmin(req);
     const data = await Promise.all(integrationKinds.map(async (kind) => integrationView(await readIntegration(kind, true), kind)));
     return respond({ status: 'success', data });
   } catch (error) {
@@ -37,7 +27,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin(req);
+    await requireIntegrationAdmin(req);
     const body = await req.json().catch(() => null);
     if (!body || !isIntegrationKind(body.kind) || !(body.revision === null || typeof body.revision === 'string')) {
       throw new IntegrationError('Invalid integration request.');

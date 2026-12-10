@@ -15,6 +15,7 @@ export interface CmsFetchOptions {
   body?: unknown;
   token?: string | null;
   signal?: AbortSignal;
+  useServerMessage?: boolean;
 }
 
 /** True when the response envelope is a success envelope. */
@@ -111,7 +112,7 @@ export async function cmsFetch<T>(
     return {
       ok: false,
       status: response.status,
-      message: errorMessageForResponse(response.status, envelopeMessage(envelope)),
+      message: (options.useServerMessage && envelopeMessage(envelope)) || errorMessageForResponse(response.status, envelopeMessage(envelope)),
     };
   }
 

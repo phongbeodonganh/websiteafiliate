@@ -5,11 +5,50 @@ import { decryptCredential, encryptCredential } from './credentials';
 import { integrationFields, isDomain, isMailbox, isMeasurementId, isVerificationToken, isZoneId, propertyUrl, searchPropertyId, senderDomain, type IntegrationKind, type IntegrationValues } from './fields';
 
 export type ProvisioningStatus = 'idle' | 'preview' | 'pending' | 'ready' | 'error';
+export interface OAuthFlow {
+  stateHash: string;
+  browserHash: string;
+  adminId: string;
+  verifier: string;
+  redirectUri: string;
+  scopes: string[];
+  expiresAt: Date;
+  purpose: 'connect' | 'verify' | 'register';
+}
+
+export interface GoogleGrant {
+  subject: string;
+  email: string;
+  scopes: string[];
+  connectedAt: Date;
+  lastConnectedAt: Date;
+  accessExpiresAt: Date;
+  revoked?: boolean;
+}
+
+export interface GoogleVerification {
+  id: string;
+  subject: string;
+  domain: string;
+  token: string;
+  mode: 'automatic' | 'manual';
+  stage: 'preview' | 'approved' | 'dns-saved' | 'verified' | 'connected';
+  zoneId: string;
+  dnsAction: 'add' | 'keep' | 'conflict';
+}
+
 export interface IntegrationRecord {
   _id: IntegrationKind;
   enabled: boolean;
   config: IntegrationValues;
   credentials?: IntegrationValues;
+  reportingEnabled?: boolean;
+  trackingEnabled?: boolean;
+  verificationEnabled?: boolean;
+  ignoreLegacyKey?: boolean;
+  grant?: GoogleGrant;
+  oauthFlow?: OAuthFlow;
+  googleVerification?: GoogleVerification;
   revision: string;
   validation: 'unchecked' | 'valid' | 'error';
   provisioning: ProvisioningStatus;
@@ -27,6 +66,13 @@ const schema = new Schema<IntegrationRecord>({
   enabled: { type: Boolean, default: false },
   config: { type: Schema.Types.Mixed, default: {} },
   credentials: { type: Schema.Types.Mixed, default: {}, select: false },
+  reportingEnabled: Boolean,
+  trackingEnabled: Boolean,
+  verificationEnabled: Boolean,
+  ignoreLegacyKey: Boolean,
+  grant: { type: Schema.Types.Mixed, select: false },
+  oauthFlow: { type: Schema.Types.Mixed, select: false },
+  googleVerification: { type: Schema.Types.Mixed, select: false },
   revision: { type: String, required: true },
   validation: { type: String, default: 'unchecked' },
   provisioning: { type: String, default: 'idle' },
@@ -51,7 +97,7 @@ export const changed = () => new IntegrationError('Configuration changed or anot
 export async function readIntegration(kind: IntegrationKind, privateFields = false) {
   await connectToDatabase();
   const query = IntegrationModel.findById(kind);
-  if (privateFields) query.select('+credentials +previewHash +operation');
+  if (privateFields) query.select('+credentials +previewHash +operation +grant +oauthFlow +googleVerification');
   return query.lean().exec();
 }
 
@@ -176,11 +222,16 @@ export function requireFields(record: IntegrationRecord, values: string[], secre
   if (missing.length) throw new IntegrationError('Complete these fields: ' + missing.join(', ') + '.');
 }
 
-function unlocked() {
+export function unlocked() {
   return { $or: [{ operation: { $exists: false } }, { 'operation.expiresAt': { $lte: new Date() } }] };
 }
 
-export async function saveIntegration(kind: IntegrationKind, revision: string | null, config: unknown, secrets: unknown, clearCredentials: unknown = []) {
+type GoogleOptions = Pick<IntegrationRecord, 'reportingEnabled' | 'trackingEnabled' | 'verificationEnabled'>;
+
+export async function saveIntegration(
+  kind: IntegrationKind, revision: string | null, config: unknown, secrets: unknown,
+  clearCredentials: unknown = [], googleOptions?: GoogleOptions,
+) {
   const previous = await readIntegration(kind, true);
   if ((previous?.revision ?? null) !== revision) throw changed();
   const configPatch = readFields(config, integrationFields[kind].values, 2048);
@@ -192,7 +243,7 @@ export async function saveIntegration(kind: IntegrationKind, revision: string | 
   }
   const input = cleanConfig(kind, merged);
   const encrypted = { ...previous?.credentials };
-  if (!Array.isArray(clearCredentials) || clearCredentials.some((field) => field !== 'serviceAccount' || kind === 'resend')) {
+  if (!Array.isArray(clearCredentials) || clearCredentials.some((field) => field !== 'serviceAccount' || !['analytics', 'search-console'].includes(kind))) {
     throw new IntegrationError('Invalid credentials to remove.');
   }
   for (const field of clearCredentials) delete encrypted[field];
@@ -205,10 +256,13 @@ export async function saveIntegration(kind: IntegrationKind, revision: string | 
     }
   }
   if (previous && JSON.stringify(input) === JSON.stringify(previous.config)
-    && JSON.stringify(encrypted) === JSON.stringify(previous.credentials)) return previous;
+    && JSON.stringify(encrypted) === JSON.stringify(previous.credentials)
+    && Object.entries(googleOptions ?? {}).every(([key, value]) => previous[key as keyof GoogleOptions] === value)
+    && (!clearCredentials.length || previous.ignoreLegacyKey)) return previous;
 
   const update = {
-    config: input, credentials: encrypted, enabled: false, revision: randomUUID(),
+    config: input, credentials: encrypted, enabled: googleOptions ? previous?.enabled ?? false : false, revision: randomUUID(),
+    ...googleOptions, ...(clearCredentials.length ? { ignoreLegacyKey: true } : {}),
     validation: 'unchecked' as const, provisioning: 'idle' as const, lastValidatedAt: null, lastError: '',
   };
   if (!previous) {
@@ -219,9 +273,14 @@ export async function saveIntegration(kind: IntegrationKind, revision: string | 
       throw error;
     }
   } else {
+    const resetGrant = kind === 'google-account' && (input.clientId !== previous.config.clientId || encrypted.clientSecret !== previous.credentials?.clientSecret);
+    if (resetGrant) {
+      delete encrypted.refreshToken;
+      delete encrypted.accessToken;
+    }
     const result = await IntegrationModel.updateOne(
       { _id: kind, revision, ...unlocked() },
-      { $set: update, $unset: { previewHash: '', operation: '' } },
+      { $set: update, $unset: { previewHash: '', operation: '', ...(kind === 'google-account' ? { oauthFlow: '' } : {}), ...(resetGrant ? { grant: '' } : {}) } },
     ).exec();
     if (!result.matchedCount) throw changed();
   }
@@ -240,7 +299,7 @@ export async function withIntegrationOperation<T>(
     { _id: kind, revision, ...unlocked() },
     { $set: { operation: { id, expiresAt: new Date(Date.now() + 300_000) } } },
     { returnDocument: 'after' },
-  ).select('+credentials +previewHash +operation').lean().exec();
+  ).select('+credentials +previewHash +operation +grant +googleVerification').lean().exec();
   if (!record) throw changed();
   const update = async (patch: Partial<IntegrationRecord>) => {
     const result = await IntegrationModel.updateOne(filter, { $set: patch }).exec();
