@@ -12,6 +12,15 @@ With that server running and Google Chrome installed, run
 `npm run test:admin-inputs` to check continuous typing, focus, and article state
 after validation. The browser checks leave form edits unsaved.
 
+### Google OAuth callback
+
+Open **Admin → Integrations → Google Insights → Google OAuth credentials** to copy the callback for the running deployment. Add the copied value under **Authorized redirect URIs** in Google Auth Platform → Clients.
+
+- **Local development.** `npm run dev:local` sets the application origin to `http://localhost:3000`. For `npm run dev`, set `APP_BASE_URL=http://localhost:3000` in `.env.local` or use the exact loopback hostname and port you open in the browser. The standard local callback is `http://localhost:3000/api/v1/integrations/google/callback`.
+- **Production.** Set `APP_BASE_URL` in your hosting environment to the HTTPS origin where you open the dashboard. The callback is that origin followed by `/api/v1/integrations/google/callback`. Existing deployments without `APP_BASE_URL` use the validated canonical site's origin.
+
+Keep the public website address in **Settings → SEO and Structured Data → Canonical Domain URL**. The Google guides use it for Analytics and Search Console property matching independently of the OAuth callback.
+
 First, run the development server: 
 
 ```bash

@@ -73,7 +73,7 @@ export async function discoverAnalytics(account: IntegrationRecord | null, site:
     }));
     matches.push(...streams.flat());
   }
-  return [...new Map(matches.map((stream) => [stream.id, stream])).values()];
+  return { streams: [...new Map(matches.map((stream) => [stream.id, stream])).values()], hasProperties: entries.length > 0 };
 }
 
 const reportPermissions = new Set(['siteOwner', 'siteFullUser', 'siteRestrictedUser']);

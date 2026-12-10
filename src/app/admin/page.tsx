@@ -24,6 +24,7 @@ import {
 } from '@/components/admin/traffic/traffic-helpers';
 import ImageUploadModal from '@/components/admin/ImageUploadModal';
 import DialogHost from '@/components/admin/DialogHost';
+import { GoogleHelpButton } from '@/components/admin/GoogleSetupHelp';
 import { dialog } from '@/lib/dialog';
 import {
   LayoutDashboard,
@@ -414,7 +415,7 @@ export default function AdminDashboardPage() {
   const [blSearchQuery, setBlSearchQuery] = useState('');
 
   // Settings Sub-Tab
-  const [settingsSection, setSettingsSection] = useState<'appearance' | 'seo_geo' | 'code'>('appearance');
+  const [selectedSettingsSection, setSelectedSettingsSection] = useState<'appearance' | 'seo_geo'>('appearance');
 
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -490,6 +491,18 @@ export default function AdminDashboardPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, articlesList]);
+
+  const settingsField = searchParams.get('field');
+  const settingsSection = settingsField === 'canonical-url' ? 'seo_geo' : selectedSettingsSection;
+  function selectSettingsSection(section: 'appearance' | 'seo_geo') {
+    setSelectedSettingsSection(section);
+    if (settingsField) router.replace('/admin?tab=settings', { scroll: false });
+  }
+  useEffect(() => {
+    if (activeTab === 'settings' && settingsField === 'canonical-url' && settingsSection === 'seo_geo') {
+      document.getElementById('canonical-url')?.focus();
+    }
+  }, [activeTab, settingsField, settingsSection]);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -3022,7 +3035,7 @@ export default function AdminDashboardPage() {
       <div className="flex items-center gap-2 border-b border-slate-800/80 pb-3">
         <button
           type="button"
-          onClick={() => setSettingsSection('appearance')}
+          onClick={() => selectSettingsSection('appearance')}
           className={`px-4 py-2 rounded-xl font-semibold text-xs transition-all flex items-center gap-2 ${settingsSection === 'appearance'
             ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
             : 'text-slate-400 hover:text-white hover:bg-slate-800/40'
@@ -3032,7 +3045,7 @@ export default function AdminDashboardPage() {
         </button>
         <button
           type="button"
-          onClick={() => setSettingsSection('seo_geo')}
+          onClick={() => selectSettingsSection('seo_geo')}
           className={`px-4 py-2 rounded-xl font-semibold text-xs transition-all flex items-center gap-2 ${settingsSection === 'seo_geo'
             ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30'
             : 'text-slate-400 hover:text-white hover:bg-slate-800/40'
@@ -3247,8 +3260,12 @@ export default function AdminDashboardPage() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-2">Canonical Domain URL</label>
+                <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-400">
+                  <label htmlFor="canonical-url">Canonical Domain URL</label>
+                  <GoogleHelpButton guide="canonical" values={{ canonical: settingsData?.canonicalUrl }} />
+                </div>
                 <input
+                  id="canonical-url"
                   type="text"
                   value={settingsData?.canonicalUrl || ''}
                   onChange={(e) => setSettingsData({ ...settingsData, canonicalUrl: e.target.value })}

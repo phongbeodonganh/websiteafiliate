@@ -1,11 +1,14 @@
 'use client';
 
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { BarChart3, Copy, Globe, Link2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { BarChart3, Globe, Link2 } from 'lucide-react';
 import { cmsFetch } from '@/lib/cms-fetch';
 import type { GoogleService } from '@/lib/google/config';
 import type { AnalyticsStream, SearchProperty } from '@/lib/google/discovery';
 import type { googleSettingsView } from '@/lib/google/settings';
+import { CanonicalSettingsLink, GoogleCopyButton, GoogleHelpButton, type GoogleGuideValues } from './GoogleSetupHelp';
+import { resources, type GuideId } from './google-setup-content';
+import { callbackHelp, googleIssue, issues, type Issue } from './google-setup-troubleshooting';
 
 type Settings = ReturnType<typeof googleSettingsView>;
 type Purpose = 'connect' | 'verify' | 'register';
@@ -31,23 +34,25 @@ const verificationStatus = {
 };
 const callbackMessages: Record<string, string> = {
   connect: 'Google account connected.', verify: 'Google granted permission to verify ownership.', register: 'Google granted permission to add the property.',
-  state: 'The Google sign-in expired or could not be verified. Start again from Integrations.', denied: 'Google access was declined. Reconnect when ready.',
+  state: 'The Google sign-in expired or could not be verified. Start again from Integrations.', denied: 'Google access was declined or blocked. Check the account and app audience.',
   scope: 'Google did not grant the requested access. Reconnect and allow the permissions for this feature.',
   client: 'Google rejected the OAuth credentials. Check the Client ID and Secret.', redirect: 'Add the exact callback URL shown below in Google Cloud.',
   identity: 'Google could not verify the account. For DNS setup, choose the account already connected here.',
   offline: 'Google did not return offline access. Choose Reconnect and grant consent again.', changed: 'Google settings changed during sign-in. Reconnect to continue.',
-  revoked: 'The Google authorization expired. Reconnect and try again.', failed: 'Google sign-in could not be completed. Check the Google Cloud settings and try again.',
+  revoked: 'The Google authorization expired or was revoked. Reconnect and try again.', failed: 'Google sign-in could not be completed. Check the Google Cloud settings and try again.',
+  'client-user': 'Personal mode only allows the Google account that created the application.',
 };
 
 function request<T>(body?: unknown, signal?: AbortSignal) {
   return cmsFetch<T>(endpoint, { method: body ? 'POST' : 'GET', body, signal, token: localStorage.getItem('token'), useServerMessage: true });
 }
 
-function Field({ label, name, value, placeholder, secret }: { label: string; name: string; value?: string; placeholder?: string; secret?: boolean }) {
-  return <label className="block space-y-1.5 text-sm text-slate-200">
-    <span>{label}</span>
-    <input className={input} name={name} defaultValue={value} placeholder={placeholder} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} spellCheck={false} />
-  </label>;
+function Field({ label, name, value, placeholder, secret, help }: { label: string; name: string; value?: string; placeholder?: string; secret?: boolean; help?: ReactNode }) {
+  const id = useId();
+  return <div className="space-y-1.5 text-sm text-slate-200">
+    <div className="flex items-center gap-1"><label htmlFor={id}>{label}</label>{help}</div>
+    <input id={id} className={input} name={name} defaultValue={value} placeholder={placeholder} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} spellCheck={false} />
+  </div>;
 }
 
 function Toggle({ name, label, checked }: { name: string; label: string; checked: boolean }) {
@@ -56,17 +61,17 @@ function Toggle({ name, label, checked }: { name: string; label: string; checked
   </label>;
 }
 
-function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+function Section({ title, icon, children, help }: { title: string; icon: ReactNode; children: ReactNode; help: ReactNode }) {
   const id = useId();
   return <section aria-labelledby={id} className="grid gap-3 px-5 py-5 sm:px-6 lg:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] lg:gap-6">
-    <h4 id={id} className="flex items-start gap-2.5 font-semibold text-white"><span className="mt-0.5 text-amber-300">{icon}</span>{title}</h4>
+    <div className="flex items-start gap-1"><h4 id={id} className="flex items-center gap-2.5 font-semibold text-white"><span className="text-amber-300">{icon}</span>{title}</h4>{help}</div>
     <div className="min-w-0 space-y-3">{children}</div>
   </section>;
 }
 
 export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'success' | 'error', message: string) => void }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [notice, setNotice] = useState<{ text: string; error?: boolean; issue?: Issue }>();
   const [busy, setBusy] = useState(false);
   const [streams, setStreams] = useState<AnalyticsStream[]>([]);
   const [properties, setProperties] = useState<SearchProperty[]>([]);
@@ -74,6 +79,8 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
   const [analyticsResult, setAnalyticsResult] = useState('');
   const [searchResult, setSearchResult] = useState('');
   const [consent, setConsent] = useState<'verify' | 'register'>();
+  const credentials = useRef<HTMLDetailsElement>(null);
+  const methodId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -92,7 +99,8 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
       if (outcome) {
         location.searchParams.delete('google');
         window.history.replaceState(null, '', location.href);
-        setNotice({ text: callbackMessages[outcome] ?? callbackMessages.failed, error: !['connect', 'verify', 'register'].includes(outcome) });
+        setNotice({ text: Object.hasOwn(callbackMessages, outcome) ? callbackMessages[outcome] : callbackMessages.failed,
+          error: !['connect', 'verify', 'register'].includes(outcome), issue: Object.hasOwn(callbackHelp, outcome) ? callbackHelp[outcome] : undefined });
       }
       const { account, search } = initial.data;
       const discovery = async (service: GoogleService) => request<Result>({ action: 'discover', service }, controller.signal);
@@ -135,11 +143,14 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
     return result.data;
   }
 
-  async function perform(task: () => Promise<void>) {
+  async function perform(task: () => Promise<void>, service?: GoogleService) {
     setBusy(true);
     setNotice(undefined);
     try { await task(); }
-    catch (error) { setNotice({ error: true, text: error instanceof Error ? error.message : 'Try the action again.' }); }
+    catch (error) {
+      const text = error instanceof Error ? error.message : 'Try the action again.';
+      setNotice({ error: true, text, issue: googleIssue(text, service) });
+    }
     finally { setBusy(false); }
   }
 
@@ -147,7 +158,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
     void perform(async () => {
       const result = await send({ action: 'connect', purpose, service, renewConsent });
       if (result.url) window.location.assign(result.url);
-    });
+    }, service);
   }
 
   function discover(service: GoogleService, selected?: string) {
@@ -164,7 +175,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
         setPermission(result.currentPermission);
         setSearchResult(result.message ?? '');
       }
-    });
+    }, service);
   }
 
   function test(service: GoogleService | 'account') {
@@ -178,7 +189,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
         if (latest.ok) setSettings(latest.data);
         throw error;
       }
-    });
+    }, service === 'account' ? undefined : service);
     function setResult(text: string) {
       if (service === 'account') setNotice({ text });
       else if (service === 'analytics') setAnalyticsResult(text);
@@ -191,7 +202,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
       const result = await send(body);
       setConsent(result.consent);
       setSearchResult(result.message ?? '');
-    });
+    }, 'search-console');
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -250,38 +261,81 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
   const progress = search?.verification;
   const dns = progress?.preview?.change;
   const available = properties.filter((property) => permissions[property.permission]);
+  const values: GoogleGuideValues = {
+    name: settings?.website.name || search?.domain,
+    canonical: settings?.website.canonicalUrl,
+    base: settings?.website.applicationBaseUrl,
+    baseError: settings?.website.baseUrlError,
+    redirect: account?.redirectUri,
+    domain: search?.domain,
+    property: analytics?.config.propertyId,
+    measurement: analytics?.config.measurementId,
+    searchUrl: search?.siteUrl,
+    gaReporting: analytics?.reportingEnabled,
+    gaDiscovery: account?.analytics,
+    search: search?.reportingEnabled || account?.search,
+  };
+  function focusCredentials() {
+    const details = credentials.current;
+    if (!details) return;
+    details.open = true;
+    details.querySelector<HTMLInputElement>('input[name="clientId"]')?.focus();
+  }
+  function help(guide: GuideId, issue?: Issue, troubleshooting = false) {
+    return <GoogleHelpButton guide={guide} values={values} issue={issue} troubleshooting={troubleshooting}
+      onCredentials={guide === 'oauth' && settings ? focusCredentials : undefined} />;
+  }
+  function problem(issue?: Issue) {
+    return issue && help(issues[issue].guide, issue, true);
+  }
   return <section aria-labelledby="google-insights-heading" className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50">
     <header className="flex flex-wrap items-center justify-between gap-2 p-5 sm:px-6">
       <h3 id="google-insights-heading" className="text-lg font-bold text-white">Google Insights</h3>
       <span className="text-sm text-slate-400">{oauth ? connected ? 'Shared Google connection active' : 'Connect a Google account' : account ? 'Service Account mode' : ''}</span>
     </header>
-    {notice && <p role={notice.error ? 'alert' : 'status'} className={`mx-5 mb-4 rounded-lg border px-3 py-2 text-sm sm:mx-6 ${notice.error ? 'border-rose-400/30 text-rose-200' : 'border-amber-400/30 text-amber-100'}`}>{notice.text}</p>}
+    {notice && <div role="group" aria-label="Google connection notification" className={`mx-5 mb-4 space-y-2 rounded-lg border px-3 py-2 text-sm sm:mx-6 ${notice.error ? 'border-rose-400/30 text-rose-200' : 'border-amber-400/30 text-amber-100'}`}>
+      <div className="flex flex-wrap items-center gap-1"><p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>{problem(notice.issue)}</div>
+      {notice.issue === 'redirect' && values.redirect && <div className="flex flex-wrap items-center gap-2">
+        <code className="min-w-0 break-all text-xs">{values.redirect}</code><GoogleCopyButton value={values.redirect} label="authorized redirect URI" />
+        <a className={link} href={resources.clients[1]} target="_blank" rel="noreferrer">{resources.clients[0]}</a>
+      </div>}
+    </div>}
     {!settings && !notice && <p role="status" className="px-6 pb-4 text-sm text-slate-400">Loading Google settings…</p>}
     {account && analytics && search && <form onSubmit={save}>
       <fieldset disabled={busy} className="min-w-0 divide-y divide-slate-800 border-t border-slate-800">
-        <Section title="Google account" icon={<Link2 size={17} />}>
+        <Section title="Google account" icon={<Link2 size={17} />} help={help('account')}>
           <div key={account.revision ?? 'new'} className="space-y-3">
-            <label className="block max-w-sm space-y-1.5 text-sm text-slate-200"><span>Connection method</span>
-              <select name="method" className={input} defaultValue={account.method}>
+            <div className="max-w-sm space-y-1.5 text-sm text-slate-200">
+              <div className="flex flex-wrap items-center gap-1"><label htmlFor={methodId}>Connection method</label>{help('method')}</div>
+              <select id={methodId} name="method" className={input} defaultValue={account.method}>
                 <option value="oauth">Google account (OAuth)</option><option value="service-account">Service Account</option>
               </select>
-            </label>
-            <details open={oauth && !account.hasClientSecret} className="space-y-3 text-sm text-slate-400">
-              <summary className="cursor-pointer text-slate-200">Google OAuth credentials</summary>
+              <div className="flex items-center gap-1">Service Account authentication {help('service')}</div>
+            </div>
+            <details ref={credentials} open={oauth && !account.hasClientSecret} className="space-y-3 text-sm text-slate-400">
+              <summary className="cursor-pointer text-slate-200">Google OAuth credentials {help('oauth')}</summary>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Client ID" name="clientId" value={account.clientId} />
-                <Field label="Client Secret" name="clientSecret" secret placeholder={account.hasClientSecret ? 'Saved. Enter a new value to replace it.' : undefined} />
+                <Field label="Client ID" name="clientId" value={account.clientId} help={help('clientId')} />
+                <Field label="Client Secret" name="clientSecret" secret placeholder={account.hasClientSecret ? 'Saved. Enter a new value to replace it.' : undefined} help={help('secret')} />
               </div>
-              <p>Create a Web application in <a className={link} href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Google Cloud OAuth Clients</a> and add this authorized redirect URI.</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="min-w-0 break-all text-xs text-slate-200">{account.redirectUri || 'Set the canonical website URL in Website Configuration.'}</code>
-                {account.redirectUri && <button type="button" aria-label="Copy authorized redirect URI" className={button} onClick={() => void perform(async () => { await navigator.clipboard.writeText(account.redirectUri); setNotice({ text: 'Redirect URI copied.' }); })}><Copy size={14} aria-hidden /></button>}
-              </div>
+              <dl className="space-y-2">
+                <div>
+                  <dt className="flex items-center gap-1 text-slate-200">Authorized redirect URI {help('redirect', values.baseError ? 'base' : undefined)}</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    {account.redirectUri ? <><code className="min-w-0 break-all text-xs text-slate-200">{account.redirectUri}</code><GoogleCopyButton key={account.redirectUri} value={account.redirectUri} label="authorized redirect URI" /></>
+                      : <p>{values.baseError === 'invalid' ? 'APP_BASE_URL is invalid. Set it to the application origin.' : 'Set APP_BASE_URL for this deployment to generate the Google callback.'}</p>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="flex items-center gap-1 text-slate-200">Canonical Website URL {help('canonical', !values.canonical ? 'canonical' : undefined)}</dt>
+                  <dd>{values.canonical ? <code className="break-all text-xs">{values.canonical}</code> : <CanonicalSettingsLink />}</dd>
+                </div>
+              </dl>
             </details>
           </div>
           {oauth && <>
             <div className="space-y-1 text-sm text-slate-400">
-              <p>{account.status === 'reconnect' ? 'Authorization expired. Reconnect your account.' : account.email || 'No Google account connected.'}</p>
+              <div className="flex flex-wrap items-center gap-1"><p>{account.status === 'reconnect' ? 'Authorization expired. Reconnect your account.' : account.email || 'No Google account connected.'}</p>{account.status === 'reconnect' && problem('revoked')}</div>
               {account.lastConnectedAt && <p>Last successful connection {new Date(account.lastConnectedAt).toLocaleString()}</p>}
               {connected && <p>Reporting permissions {account.analytics && account.search ? 'GA4 and Search Console' : account.analytics ? 'GA4' : account.search ? 'Search Console' : 'Awaiting permission'}</p>}
             </div>
@@ -298,7 +352,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
             </div>
           </>}
         </Section>
-        <Section title="Google Analytics 4" icon={<BarChart3 size={17} />}>
+        <Section title="Google Analytics 4" icon={<BarChart3 size={17} />} help={help('analytics')}>
           <div key={analytics.revision ?? 'new'} className="space-y-3">
             <div className="flex flex-wrap gap-2">
               <Toggle name="analyticsReporting" label="Enable reporting" checked={analytics.reportingEnabled} />
@@ -308,9 +362,9 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
             <details className="space-y-3 text-sm text-slate-400">
               <summary className="cursor-pointer text-slate-200">Advanced Analytics settings</summary>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field name="propertyId" label="GA4 Property ID" value={analytics.config.propertyId} placeholder="123456789" />
-                <Field name="measurementId" label="GA4 Measurement ID" value={analytics.config.measurementId} placeholder="G-XXXXXXXXXX" />
-                <Field name="analyticsKey" label="Service Account JSON or Base64" secret placeholder={analytics.hasServiceAccount ? 'Credential available' : undefined} />
+                <Field name="propertyId" label="GA4 Property ID" value={analytics.config.propertyId} help={help('property')} />
+                <Field name="measurementId" label="GA4 Measurement ID" value={analytics.config.measurementId} help={help('measurement')} />
+                <Field name="analyticsKey" label="Service Account JSON or Base64" secret placeholder={analytics.hasServiceAccount ? 'Credential available' : undefined} help={help('service')} />
               </div>
               {analytics.hasServiceAccount && <Toggle name="clearAnalyticsKey" label="Remove Service Account credential" checked={false} />}
             </details>
@@ -320,22 +374,22 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
               <option value="" disabled>Choose a stream for this website</option>{streams.map((stream) => <option key={stream.id} value={stream.id}>{[stream.accountName, stream.propertyName, stream.streamName || stream.url, stream.measurementId].filter(Boolean).join(' · ')}</option>)}
             </select>
           </label>}
-          {analyticsResult && <p role="status" className="text-sm text-slate-300">{analyticsResult}</p>}
+          {analyticsResult && <div className="flex flex-wrap items-center gap-1 text-sm text-slate-300"><p role="status">{analyticsResult}</p>{problem(googleIssue(analyticsResult, 'analytics'))}</div>}
           <div className="flex flex-wrap gap-2">
             {connected && (account.analytics ? <button type="button" className={button} onClick={() => discover('analytics')}>Refresh properties</button> : <button type="button" className={button} onClick={() => connect('connect', 'analytics')}>Allow GA4 access</button>)}
             <button type="button" className={button} disabled={!analytics.config.propertyId} onClick={() => test('analytics')}>Test Analytics connection</button>
             {connected && !analytics.config.propertyId && <a className={`${button} ${link}`} href="https://analytics.google.com/" target="_blank" rel="noreferrer">Open Google Analytics</a>}
           </div>
         </Section>
-        <Section title="Google Search Console" icon={<Globe size={17} />}>
+        <Section title="Google Search Console" icon={<Globe size={17} />} help={help('search')}>
           <div key={search.revision ?? 'new'} className="space-y-3">
             <Toggle name="searchReporting" label="Enable reporting" checked={search.reportingEnabled} />
-            <p className="break-words text-sm text-slate-400">{search.domain || 'Set the canonical website URL'} · {search.siteUrl || 'No reporting property selected'}{permission ? ` · ${permissions[permission]}` : permission === '' ? ' · Access not confirmed' : ''}</p>
+            <p className="break-words text-sm text-slate-400">{search.domain || <CanonicalSettingsLink />} · {search.siteUrl || 'No reporting property selected'}{permission ? ` · ${permissions[permission]}` : permission === '' ? ' · Access not confirmed' : ''}</p>
             <details className="space-y-3 text-sm text-slate-400">
               <summary className="cursor-pointer text-slate-200">Advanced Search Console settings</summary>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field name="reportingProperty" label="Search Console property URL" value={search.config.reportingProperty} placeholder="sc-domain:example.com" />
-                <Field name="searchKey" label="Service Account JSON or Base64" secret placeholder={search.hasServiceAccount ? 'Credential available' : undefined} />
+                <Field name="reportingProperty" label="GSC Site URL" value={search.config.reportingProperty} help={help('searchUrl')} />
+                <Field name="searchKey" label="Service Account JSON or Base64" secret placeholder={search.hasServiceAccount ? 'Credential available' : undefined} help={help('service')} />
                 <Field name="htmlProperty" label="HTML verification URL prefix" value={search.config.method === 'meta' ? search.config.property : ''} placeholder="https://example.com/" />
                 <Field name="htmlToken" label="HTML verification token" value={search.config.method === 'meta' ? search.config.token : ''} />
               </div>
@@ -356,8 +410,12 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
               <option value="" disabled>Choose a property for this website</option>{available.map((property) => <option key={property.siteUrl} value={property.siteUrl}>{property.siteUrl}</option>)}
             </select>
           </label>}
-          {searchResult && <p role="status" className="text-sm text-slate-300">{searchResult}</p>}
-          {progress && <p className="text-sm text-slate-400">{verificationStatus[progress.stage]}</p>}
+          <div className="flex flex-wrap gap-x-4 text-sm text-slate-300">
+            <span className="inline-flex items-center gap-1">Domain ownership verification {help('ownership')}</span>
+            <span className="inline-flex items-center gap-1">Cloudflare DNS verification {help('cloudflare')}</span>
+          </div>
+          {searchResult && <div className="flex flex-wrap items-center gap-1 text-sm text-slate-300"><p role="status">{searchResult}</p>{problem(googleIssue(searchResult, 'search-console'))}</div>}
+          {progress && <div className="flex flex-wrap items-center gap-1 text-sm text-slate-400"><p>{verificationStatus[progress.stage]}</p>{progress.stage === 'dns-saved' && problem('dns')}</div>}
           {permission === 'siteOwner' && <p className="text-sm text-slate-400">Google recognizes this account as a property owner.</p>}
           {dns && <div className="space-y-2 rounded-lg border border-amber-400/25 bg-slate-950/60 p-4 text-sm">
             <p className="font-semibold text-white">Cloudflare TXT record for {dns.name}</p>

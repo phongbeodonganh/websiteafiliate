@@ -10,7 +10,7 @@ import { dnsPreviewHash, type DnsChange } from '@/lib/integrations/dns';
 
 export type GoogleConfiguration = Awaited<ReturnType<typeof readGoogleConfiguration>>;
 
-export function googleSettingsView({ site, records, account, method }: GoogleConfiguration) {
+export function googleSettingsView({ site, siteName, deployment, records, account, method }: GoogleConfiguration) {
   const { grant } = account ?? {};
   const service = (record: IntegrationRecord) => ({
     revision: record.revision || null, config: record.config, ...googleSwitches(record),
@@ -26,6 +26,7 @@ export function googleSettingsView({ site, records, account, method }: GoogleCon
   const verification = progress && progress.domain === domain && (progress.subject === grant?.subject || progress.mode === 'manual' && progress.subject === '')
     ? { id: progress.id, domain, mode: progress.mode, stage: progress.stage, preview } : null;
   return {
+    website: { name: siteName, canonicalUrl: site?.href ?? '', applicationBaseUrl: deployment.base?.origin ?? '', baseUrlError: deployment.error },
     account: {
       method, revision: account?.revision ?? null, clientId: account?.config.clientId ?? '',
       hasClientSecret: Boolean(account?.credentials?.clientSecret), email: grant?.email ?? '',
@@ -33,7 +34,7 @@ export function googleSettingsView({ site, records, account, method }: GoogleCon
       lastConnectedAt: grant?.lastConnectedAt.toISOString() ?? null,
       analytics: hasScope(grant?.scopes, 'analytics'), search: hasScope(grant?.scopes, 'search-console'),
       verification: hasScope(grant?.scopes, 'verify'), registration: hasScope(grant?.scopes, 'register'),
-      redirectUri: googleRedirectUri(site),
+      redirectUri: googleRedirectUri(deployment.base),
     },
     analytics: service(records.analytics),
     search: { ...service(records['search-console']), siteUrl: searchConsoleProperty(records['search-console']), domain, verification },
@@ -77,7 +78,7 @@ export async function saveGoogleAccount(config: GoogleConfiguration, revision: s
 
 export async function refreshAnalytics(config: GoogleConfiguration, select?: string, confirmTracking = false) {
   if (!config.site) throw new IntegrationError('Set the website’s canonical URL in Website Configuration.');
-  const streams = await discoverAnalytics(config.account, config.site);
+  const { streams, hasProperties } = await discoverAnalytics(config.account, config.site);
   const record = config.records.analytics;
   const current = streams.find((stream) => stream.propertyId === record.config.propertyId && stream.measurementId === record.config.measurementId);
   const candidate = select ? streams.find((stream) => stream.id === select)
@@ -89,7 +90,8 @@ export async function refreshAnalytics(config: GoogleConfiguration, select?: str
   }
   return {
     streams,
-    message: !streams.length ? 'No GA4 web stream matches this website. Create a web stream in Google Analytics or enter the IDs in Advanced settings.'
+    message: !hasProperties ? 'No GA4 property was found for this Google account. Check property access or create a property in Google Analytics.'
+      : !streams.length ? 'No GA4 web stream matches this website. Create a web stream in Google Analytics or enter the IDs in Advanced settings.'
       : current || candidate ? 'GA4 web stream selected.'
         : record.config.propertyId && record.config.measurementId ? 'The configured IDs do not match a discovered stream. Choose the correct stream or check both IDs in Google Analytics.'
           : 'Choose a web stream for this website.',

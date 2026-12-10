@@ -1,13 +1,9 @@
 import 'server-only';
 
 import { IntegrationError } from '@/lib/integrations/store';
+import { googleScopes } from './scopes';
 
-export const googleScopes = {
-  analytics: 'https://www.googleapis.com/auth/analytics.readonly',
-  'search-console': 'https://www.googleapis.com/auth/webmasters.readonly',
-  verify: 'https://www.googleapis.com/auth/siteverification.verify_only',
-  register: 'https://www.googleapis.com/auth/webmasters',
-} as const;
+export { googleScopes } from './scopes';
 
 export type GoogleScope = keyof typeof googleScopes;
 
@@ -16,7 +12,7 @@ export function hasScope(scopes: string[] = [], scope: GoogleScope) {
 }
 
 export class GoogleAuthorizationError extends IntegrationError {
-  constructor(public readonly reason: 'disconnected' | 'revoked' | 'scope' | 'client' | 'redirect' | 'identity') {
+  constructor(public readonly reason: 'disconnected' | 'revoked' | 'scope' | 'client' | 'redirect' | 'identity' | 'denied' | 'client-user') {
     const messages = {
       disconnected: 'Connect your Google account in Integrations.',
       revoked: 'Google authorization expired or was revoked. Reconnect your account. External apps in Testing mode typically expire after seven days.',
@@ -24,8 +20,22 @@ export class GoogleAuthorizationError extends IntegrationError {
       client: 'Google rejected these OAuth credentials. Check the Web application Client ID and Client Secret.',
       redirect: 'Add the exact callback URL shown in Integrations to your Google OAuth client’s authorized redirect URIs.',
       identity: 'Choose the same Google account to continue domain verification.',
+      denied: 'Google access was declined or blocked. Check the account and the OAuth app audience.',
+      'client-user': 'Personal mode only allows the Google account that created the application.',
     };
     super(messages[reason], 403);
+  }
+}
+
+export function googleOAuthErrorReason(code: unknown) {
+  switch (code) {
+    case 'invalid_client': case 'unauthorized_client': return 'client';
+    case 'redirect_uri_mismatch': return 'redirect';
+    case 'invalid_grant': case 'invalid_token': return 'revoked';
+    case 'access_denied': return 'denied';
+    case 'client_user_mismatch': return 'client-user';
+    case 'invalid_scope': case 'insufficient_scope': return 'scope';
+    default: return undefined;
   }
 }
 
@@ -59,9 +69,11 @@ export async function readGoogle<T>(request: () => Promise<T>, feature: string):
 export function googleError(error: unknown, feature: string) {
   if (error instanceof IntegrationError) return error;
   const { status, reasons } = providerDetails(error);
-  if (reasons.includes('invalid_client') || reasons.includes('unauthorized_client')) return new GoogleAuthorizationError('client');
-  if (reasons.includes('redirect_uri_mismatch')) return new GoogleAuthorizationError('redirect');
-  if (reasons.includes('invalid_grant') || reasons.includes('invalid_token') || status === 401) return new GoogleAuthorizationError('revoked');
+  for (const code of reasons) {
+    const reason = googleOAuthErrorReason(code);
+    if (reason) return new GoogleAuthorizationError(reason);
+  }
+  if (status === 401) return new GoogleAuthorizationError('revoked');
   if (reasons.some((reason) => ['SERVICE_DISABLED', 'accessNotConfigured', 'API_DISABLED'].includes(reason ?? ''))) {
     return new IntegrationError('Enable the ' + feature + ' API in the Google Cloud project for this OAuth client.', 403);
   }

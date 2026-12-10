@@ -10,7 +10,7 @@ export const googleCallbackPath = '/api/v1/integrations/google/callback';
 
 export async function googleSiteSettings() {
   await connectToDatabase();
-  return SettingModel.findOne().select('canonicalUrl googleAnalyticsId googleSiteVerification').lean().exec();
+  return SettingModel.findOne().select('canonicalUrl site_title googleAnalyticsId googleSiteVerification').lean().exec();
 }
 
 export function trustedGoogleSite(value = '') {
@@ -24,8 +24,23 @@ export function trustedGoogleSite(value = '') {
   return null;
 }
 
-export function googleRedirectUri(site: URL | null) {
-  return site ? new URL(googleCallbackPath, site).href : '';
+export function googleRedirectUri(base: URL | null) {
+  return base ? new URL(googleCallbackPath, base.origin).href : '';
+}
+
+export function googleDeployment(site: URL | null) {
+  const configured = process.env.APP_BASE_URL?.trim();
+  if (configured) {
+    const base = trustedGoogleSite(configured);
+    if (!base || !/^https?:\/\/[^/?#\\]+\/?$/i.test(configured)) return { base: null, error: 'invalid' } as const;
+    return { base, error: null } as const;
+  }
+  // Preserve existing deployed clients. A local server needs its own origin when
+  // it uses the same public SEO settings as production.
+  if (site && (process.env.NODE_ENV !== 'development' || ['localhost', '127.0.0.1', '[::1]'].includes(site.hostname))) {
+    return { base: site, error: null } as const;
+  }
+  return { base: null, error: 'missing' } as const;
 }
 
 export function googleDomain(site: URL | null) {
@@ -46,7 +61,7 @@ export async function readGoogleConfiguration(privateFields = true) {
     analytics: analytics ?? legacyRecord('analytics', site, settings?.googleAnalyticsId ?? ''),
     'search-console': search ?? legacyRecord('search-console', site, settings?.googleSiteVerification ?? ''),
   };
-  return { site, records, account, method };
+  return { site, siteName: settings?.site_title?.trim() ?? '', deployment: googleDeployment(site), records, account, method };
 }
 
 function legacyKey() {

@@ -143,6 +143,7 @@ async function cloudflareCredential() {
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.stubEnv('INTEGRATIONS_MASTER_KEY', '46'.repeat(32));
+  vi.stubEnv('APP_BASE_URL', '');
   vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://other.example.test');
   vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_JSON', '');
   vi.stubEnv('GA4_PROPERTY_ID', '');
@@ -179,6 +180,7 @@ describe('shared Google OAuth', () => {
     const admin = await user();
     expect((await read(admin.token)).account).toMatchObject({ method: 'oauth', redirectUri: callbackUrl });
     const flow = await connect(admin.token);
+    expect(flow.url.searchParams.get('redirect_uri')).toBe((await read(admin.token)).account.redirectUri);
     expect(flow.url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(flow.url.searchParams.get('code_challenge')).toMatch(/^[\w-]{43}$/);
     expect(flow.url.searchParams.get('nonce')).toBe(flow.state);
@@ -192,6 +194,68 @@ describe('shared Google OAuth', () => {
     const view = JSON.stringify(await read(admin.token));
     for (const privateValue of [clientSecret, refreshToken, accessToken, flow.state]) expect(view).not.toContain(privateValue);
     expect((await read(admin.token)).account).toMatchObject({ status: 'connected', email: mocks.email, analytics: true, search: true });
+  });
+
+  it.each(['http://localhost:3000', 'https://admin.example.test'])('uses the trusted deployment at %s independently of the canonical website', async (base) => {
+    vi.stubEnv('APP_BASE_URL', base + '/');
+    await SettingModel.updateOne({}, { $set: { site_title: 'Configured Website' } });
+    const { token } = await user();
+    await action(token, { action: 'save-account', revision: null, method: 'oauth', clientId, clientSecret });
+    const settings = await read(token);
+    const redirect = base + '/api/v1/integrations/google/callback';
+    expect(settings.website).toEqual({ name: 'Configured Website', canonicalUrl: site + '/', applicationBaseUrl: base, baseUrlError: null });
+    expect(settings.search.domain).toBe('example.test');
+    expect(settings.account.redirectUri).toBe(redirect);
+
+    const request = req(token, { action: 'connect' }, base + '/api/v1/cms/integrations/google');
+    request.headers.set('origin', base);
+    request.headers.set('host', 'ignored.example.test');
+    request.headers.set('x-forwarded-host', 'ignored.example.test');
+    const response = await POST(request);
+    expect(response.status).toBe(200);
+    const cookie = response.headers.get('set-cookie') ?? '';
+    expect(cookie.includes('Secure')).toBe(base.startsWith('https:'));
+    const url = new URL((await response.json()).data.url);
+    expect(url.searchParams.get('redirect_uri')).toBe(redirect);
+    const state = url.searchParams.get('state');
+    mocks.nonce = state ?? '';
+    const completed = await finish({ url, state, cookie: cookie.split(';')[0] }, 'code=fixture', base);
+    expect(completed.headers.get('location')).toBe(base + '/admin?tab=integrations&google=connect');
+    expect(mocks.exchange).toHaveBeenCalledWith(expect.objectContaining({ redirect_uri: redirect }));
+
+    const wrongOrigin = req(token, { action: 'connect' });
+    wrongOrigin.headers.set('origin', site);
+    expect((await POST(wrongOrigin)).status).toBe(400);
+  });
+
+  it('requires local deployment configuration without repurposing the public SEO URL', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const { token } = await user();
+    const settings = await read(token);
+    expect(settings.website).toMatchObject({ canonicalUrl: site + '/', applicationBaseUrl: '', baseUrlError: 'missing' });
+    expect(settings.account.redirectUri).toBe('');
+    await action(token, { action: 'connect' }, 400);
+  });
+
+  it('does not use request headers or invalid origins to populate a callback', async () => {
+    const { token } = await user();
+    await SettingModel.updateOne({}, { $set: { canonicalUrl: 'invalid-site' } });
+    const request = req(token);
+    request.headers.set('x-forwarded-host', 'ignored.example.test');
+    expect((await (await GET(request)).json()).data).toMatchObject({ website: { canonicalUrl: '', baseUrlError: 'missing' }, account: { redirectUri: '' } });
+    vi.stubEnv('APP_BASE_URL', 'https://admin.example.test/wrong/..');
+    expect((await read(token)).website).toMatchObject({ applicationBaseUrl: '', baseUrlError: 'invalid' });
+    await action(token, { action: 'connect' }, 400);
+  });
+
+  it('shows allowlisted OAuth failures without exposing provider error details', async () => {
+    const { token } = await user();
+    await action(token, { action: 'save-account', revision: null, method: 'oauth', clientId, clientSecret });
+    for (const [error, expected] of [['client_user_mismatch', 'client-user'], ['redirect_uri_mismatch', 'redirect'], ['invalid_client', 'client'], ['invalid_grant', 'revoked'], ['unknown-sensitive-value', 'failed']]) {
+      const response = await finish(await start(token), 'error=' + error + '&error_description=secret-provider-description');
+      expect(outcome(response)).toBe(expected);
+      expect(response.headers.get('location')).not.toContain('secret-provider-description');
+    }
   });
 
   it('requires the browser cookie, expires state, rejects replay and keeps working grants after denial', async () => {
@@ -293,6 +357,16 @@ function stream(propertyId: string, id: string, url: string, measurementId = 'G-
 }
 
 describe('automatic discovery and reporting', () => {
+  it('distinguishes a missing GA4 property from one with no matching web stream', async () => {
+    const { token } = await user();
+    await connect(token);
+    let result = await action(token, { action: 'discover', service: 'analytics' });
+    expect(result.data).toMatchObject({ streams: [], message: expect.stringContaining('No GA4 property') });
+    mocks.accounts.mockResolvedValue({ data: { accountSummaries: [{ propertySummaries: [{ property: 'properties/123' }] }] } });
+    mocks.streams.mockResolvedValue({ data: { dataStreams: [] } });
+    result = await action(token, { action: 'discover', service: 'analytics' });
+    expect(result.data).toMatchObject({ streams: [], message: expect.stringContaining('No GA4 web stream') });
+  });
   it('keeps a legacy tracking-only configuration independent of reporting', async () => {
     const { token } = await user();
     await saveIntegration('analytics', null, { measurementId: 'G-FIXTURE01' }, {});

@@ -35,9 +35,13 @@ export async function POST(req: Request) {
     const config = await readGoogleConfiguration();
     let details = {};
     if (body.action === 'connect') {
+      const { base, error } = config.deployment;
+      if (!base) throw new IntegrationError(error === 'invalid'
+        ? 'APP_BASE_URL must be an HTTPS origin or a localhost origin, without a path, query, or credentials.'
+        : 'Set APP_BASE_URL in your hosting environment to the application origin before connecting Google.');
       const origin = req.headers.get('origin');
-      if (origin && config.site?.origin !== origin) {
-        throw new IntegrationError('Open Integrations from the canonical website address before connecting Google.');
+      if (origin && base.origin !== origin) {
+        throw new IntegrationError('Open Integrations from the configured application base URL before connecting Google.');
       }
       const purpose = body.purpose ?? 'connect';
       if (purpose !== 'connect' && purpose !== 'verify' && purpose !== 'register') throw new IntegrationError('Invalid Google connection request.');
@@ -45,7 +49,7 @@ export async function POST(req: Request) {
       if (body.service !== undefined && !serviceName(body.service)) throw new IntegrationError('Choose a Google service.');
       const enabled = services.filter((service) => googleSwitches(config.records[service]).reportingEnabled);
       const requested = body.service ? [body.service as GoogleService] : enabled.length ? enabled : [...services];
-      const flow = await startGoogleOAuth(config.account, config.site, String(admin.userId), purpose, requested, body.renewConsent === true);
+      const flow = await startGoogleOAuth(config.account, base, String(admin.userId), purpose, requested, body.renewConsent === true);
       const result = response({ status: 'success', data: { url: flow.url } });
       result.cookies.set(flowCookie, flow.browser, {
         maxAge: flowTtlSeconds, httpOnly: true, secure: flow.secure, sameSite: 'lax', path: googleCallbackPath,

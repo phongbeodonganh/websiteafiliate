@@ -6,7 +6,7 @@ import { UserModel } from '@/lib/db/models';
 import { decryptCredential, encryptCredential } from '@/lib/integrations/credentials';
 import { changed, credential, IntegrationError, IntegrationModel, readIntegration, unlocked, withIntegrationOperation, type IntegrationRecord, type OAuthFlow } from '@/lib/integrations/store';
 import { googleRedirectUri, readGoogleConfiguration, type GoogleService } from './config';
-import { GoogleAuthorizationError, googleError, googleRequest, googleScopes, hasScope, readGoogle, type GoogleScope } from './provider';
+import { GoogleAuthorizationError, googleError, googleOAuthErrorReason, googleRequest, googleScopes, hasScope, readGoogle, type GoogleScope } from './provider';
 
 const accountKind = 'google-account';
 export const flowTtlSeconds = 600;
@@ -25,11 +25,10 @@ function clientFor(account: IntegrationRecord, redirectUri?: string) {
 }
 
 export async function startGoogleOAuth(
-  account: IntegrationRecord | null, site: URL | null, adminId: string, purpose: OAuthFlow['purpose'],
+  account: IntegrationRecord | null, base: URL, adminId: string, purpose: OAuthFlow['purpose'],
   services: GoogleService[], renewConsent = false,
 ) {
-  const redirectUri = googleRedirectUri(site);
-  if (!redirectUri) throw new IntegrationError('Set a valid HTTPS canonical website URL before connecting Google.');
+  const redirectUri = googleRedirectUri(base);
   if (!account || account.config.method !== 'oauth') throw new GoogleAuthorizationError('disconnected');
   const client = clientFor(account, redirectUri);
   const required: GoogleScope[] = purpose === 'connect' ? services : [purpose];
@@ -38,7 +37,7 @@ export async function startGoogleOAuth(
   const browser = random();
   const verifier = random();
   const url = new URL(client.generateAuthUrl({
-    access_type: 'offline', include_granted_scopes: true, scope: scopes, state,
+    access_type: 'offline', include_granted_scopes: true, scope: scopes, state, redirect_uri: redirectUri,
     ...(!account.grant || account.grant.revoked || renewConsent ? { prompt: 'consent' } : {}),
     ...(account.grant?.email && purpose !== 'connect' ? { login_hint: account.grant.email } : {}),
   }));
@@ -52,7 +51,7 @@ export async function startGoogleOAuth(
   };
   const result = await IntegrationModel.updateOne({ _id: accountKind, revision: account.revision, ...unlocked() }, { $set: { oauthFlow } }).exec();
   if (!result.matchedCount) throw changed();
-  return { url: url.href, browser, secure: site?.protocol === 'https:' };
+  return { url: url.href, browser, secure: base.protocol === 'https:' };
 }
 
 export async function completeGoogleOAuth(params: URLSearchParams, browser: string, redirectUri: string) {
@@ -64,7 +63,8 @@ export async function completeGoogleOAuth(params: URLSearchParams, browser: stri
   }, { $unset: { oauthFlow: '' } }, { returnDocument: 'before' }).select('+credentials +grant +oauthFlow').lean().exec();
   const flow = account?.oauthFlow;
   if (!account || !flow || !await UserModel.exists({ _id: flow.adminId, role: 'admin', status: 'active' })) return 'state';
-  if (params.has('error')) return params.get('error') === 'access_denied' ? 'denied' : 'failed';
+  const oauthError = params.get('error');
+  if (oauthError) return googleOAuthErrorReason(oauthError) ?? 'failed';
   const code = params.get('code');
   if (!code || code.length > 2048) return 'state';
 
@@ -213,6 +213,6 @@ export async function disconnectGoogle(account: IntegrationRecord | null) {
 }
 
 export async function callbackDestination() {
-  const { site } = await readGoogleConfiguration(false);
-  return { site, redirectUri: googleRedirectUri(site) };
+  const { deployment: { base } } = await readGoogleConfiguration(false);
+  return { base, redirectUri: googleRedirectUri(base) };
 }

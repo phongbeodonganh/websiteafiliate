@@ -51,7 +51,7 @@ async function main() {
   console.log(`Username: ${credentials.username}\nPassword: ${credentials.password}`);
   const next = spawn(process.execPath, [
     'node_modules/next/dist/bin/next', 'dev', '--hostname', '127.0.0.1', '--port', '3000',
-  ], { stdio: 'inherit', env: process.env });
+  ], { stdio: 'inherit', env: { ...process.env, APP_BASE_URL: 'http://localhost:3000' } });
 
   let stopping = false;
   const stop = async (code: number) => {
