@@ -1,6 +1,6 @@
-# Thiết lập Google Insights
+# Thiết lập Google, Cloudflare và Resend
 
-Đối chiếu tài liệu Google và Cloudflare ngày 11/12/2026. Các bước trên website nằm ở **Admin → Integrations → Google Insights**. Tên mục và nút trong bài giữ theo giao diện tiếng Anh để bạn dễ tìm.
+Đối chiếu tài liệu Google và Cloudflare ngày 11/12/2026. Các bước trên website nằm ở **Admin → Integrations → Google Insights**. Tên nút theo giao diện tiếng Anh. Các đường dẫn trong dịch vụ được đối chiếu với tài liệu chính thức. Nhãn có thể khác theo ngôn ngữ, quyền tài khoản và phiên bản giao diện.
 
 ## Chọn phần phù hợp với mục đích
 
@@ -9,12 +9,12 @@
 | Chỉ gắn thẻ GA4 để thu thập lượt truy cập mới | Một luồng Web GA4 và Measurement ID dạng `G-…`. Nhập ID và bật theo dõi ở bước 5. |
 | Đọc báo cáo GA4 hoặc Search Console bằng tài khoản Google | Quyền quản trị website, quyền cấu hình Google Cloud, tài khoản Google có quyền đọc tài sản và OAuth client loại Web application. Làm bước 1–4 rồi chọn bước 5 hoặc 6. |
 | Đọc báo cáo bằng Service Account | Tài khoản dịch vụ, khóa JSON được tổ chức cho phép và quyền đọc trên từng tài sản. Làm bước 7 rồi kiểm tra kết nối ở bước 5 hoặc 6. |
-| Xác minh một tên miền mới trong Search Console | Quyền sửa DNS tại nơi đang quản lý DNS công khai. Dùng bước 6 để chọn xác minh trong Search Console, ghi TXT thủ công hoặc tự động qua Cloudflare. |
+| Xác minh một tên miền mới trong Search Console | Quyền sửa DNS tại nơi đang quản lý DNS công khai. Dùng bước 6 để chọn xác minh trong Search Console, thêm bản ghi DNS thủ công hoặc qua Cloudflare. |
 
 ## 1. Chuẩn bị địa chỉ website và địa chỉ quản trị
 
 1. Trên website, mở **Settings → SEO and Structured Data → Canonical Domain URL**. Nhập URL HTTPS công khai, ví dụ `https://www.example.com`, rồi lưu. Đây là địa chỉ website dùng cho SEO và để Google Insights tìm luồng Web GA4 và tài sản Search Console tương ứng.
-2. Đặt `APP_BASE_URL` bằng địa chỉ gốc bạn thực sự dùng để mở bảng quản trị. Biến này gồm giao thức, tên miền và cổng nếu dùng localhost. Bỏ `/admin`, tham số sau `?` và phần sau `#`. Nếu quản trị và website công khai ở hai tên miền khác nhau, dùng tên miền quản trị cho `APP_BASE_URL`.
+2. Nếu thiết lập OAuth để đọc báo cáo, đặt `APP_BASE_URL` bằng địa chỉ gốc bạn thực sự dùng để mở bảng quản trị. Biến này gồm giao thức, tên miền và cổng nếu dùng localhost. Bỏ `/admin`, tham số sau `?` và phần sau `#`. Nếu quản trị và website công khai ở hai tên miền khác nhau, dùng tên miền quản trị cho `APP_BASE_URL`.
 3. Khởi động hoặc triển khai lại máy chủ, mở lại bảng quản trị ở địa chỉ vừa đặt, rồi vào **Google OAuth credentials**. Sao chép toàn bộ **Authorized redirect URI**. URI này là điểm nhận mã cấp quyền của Google. Sau khi máy chủ xử lý mã, trình duyệt quay về tab **Integrations**.
 
 | Nếu mở bảng quản trị tại | Đặt `APP_BASE_URL` ở đâu và bằng gì | URI chuyển hướng được tạo |
@@ -71,59 +71,51 @@ Với **External**, mở **Data Access → Add or remove scopes** để khai bá
 
 ## 4. Lưu và cấp quyền từ bảng quản trị
 
-1. Ở **Google Insights → Connection method**, chọn **Google account (OAuth)**. Mở **Google OAuth credentials** và dán Client ID, Client Secret của cùng Web application vào hai ô tương ứng. Bấm **Save all Google settings**. Để trống ô Client Secret khi muốn giữ secret đã lưu. Nếu thay thông tin xác thực, kết nối lại.
+1. Ở **Google Reporting Credentials (Advanced) → Reporting credentials → Connection method**, chọn **Google account (OAuth)**. Mở **Google OAuth credentials** và dán Client ID, Client Secret của cùng Web application vào hai ô tương ứng. Bấm **Save reporting credentials**. Để trống ô Client Secret khi muốn giữ secret đã lưu. Nếu thay thông tin xác thực, kết nối lại.
 2. Bấm **Connect Google account**. Chọn tài khoản có quyền với tài sản cần dùng. Với Personal, dùng đúng tài khoản đã tạo ứng dụng. Kiểm tra và chấp thuận quyền cần dùng trên màn hình Google.
 3. Khi quay về **Integrations**, nếu dịch vụ còn nút **Allow GA4 access** hoặc **Allow Search Console access**, bấm nút tương ứng để cấp quyền. Bấm **Refresh properties** trong dịch vụ cần dùng để tìm tài sản.
 
-## 5. Thiết lập theo dõi và báo cáo GA4
+## 5. Theo dõi lượt truy cập GA4 và bật báo cáo khi cần
 
-1. Mở Google Analytics. Nếu đã có tài sản GA4 và luồng Web cho website, dùng lại. Nếu cần tạo mới, vào **Admin → Create → Property** và nhập tên, múi giờ báo cáo và đơn vị tiền tệ. Sau đó vào **Admin → Data collection and modification → Data streams → Add stream → Web**. Nhập URL website công khai và đặt tên luồng. Bạn cần quyền quản lý phù hợp để tạo tài sản và luồng. Để đọc báo cáo, nhờ quản trị viên cấp ít nhất **Viewer** tại **Admin → Property access management**. [Thiết lập GA4](https://support.google.com/analytics/answer/14183469) · [Quyền Analytics](https://support.google.com/analytics/answer/9305587)
-2. Trong **Google Insights → Google Analytics 4**, bấm **Refresh properties** và chọn luồng của website. Nếu nhập tay, mở **Advanced Analytics settings** rồi dùng hai trường sau.
+1. Mở Google Analytics. Nếu mới dùng Analytics, chọn **Start Measuring** hoặc **Admin → Create → Account**. Tạo property trong **Admin → Create → Property**, chọn múi giờ báo cáo và đơn vị tiền tệ. Tạo luồng tại **Admin → Data collection and modification → Data streams → Add stream → Web** bằng URL công khai của website. [Thiết lập GA4](https://support.google.com/analytics/answer/9304153)
+2. Mở luồng Web và sao chép **Measurement ID** dạng `G-…`. Trong **Enhanced measurement → Page views → Show advanced settings**, tắt **Page changes based on browser history events**. Website gửi một lượt xem cho mỗi lần chuyển trang nội bộ. Nếu cả Google và website cùng đếm lịch sử trình duyệt, GA4 có thể ghi nhận hai lượt xem. [Tìm Measurement ID](https://support.google.com/analytics/answer/12270356) · [Cách GA4 đếm lượt xem](https://developers.google.com/analytics/devguides/collection/ga4/views)
+3. Trong **Admin → Integrations → Google Analytics 4**, nhập ID, bật **Enable website tracking**, chọn **Save tracking** rồi xác nhận. Website tự tải thẻ Google khi truy cập trang công khai. Gỡ thẻ trùng cho cùng luồng nếu trước đây đã gắn bằng cách khác.
+4. Chọn **Check tracking tag** để kiểm tra script trong HTML công khai. Mở một trang công khai với quyền theo dõi được cho phép, chuyển sang trang thứ hai rồi kiểm tra **Reports → Realtime** trong đúng property. Với phiên gỡ lỗi, có thể kiểm tra từng sự kiện ở **DebugView**. [Realtime](https://support.google.com/analytics/answer/9271392) · [DebugView](https://support.google.com/analytics/answer/7201382)
 
-   | Trường | Dùng để làm gì | Lấy ở đâu |
-   | --- | --- | --- |
-   | **GA4 Property ID** | Mã số của tài sản chứa dữ liệu. Bảng quản trị dùng mã này để đọc báo cáo. | Google Analytics → **Admin → Property details**. [Tìm Property ID](https://developers.google.com/analytics/devguides/reporting/data/v1/property-id) |
-   | **GA4 Measurement ID** | Mã dạng `G-…` của luồng Web. Thẻ Google gửi lượt truy cập vào luồng này. | **Admin → Data streams → luồng Web → Stream details**. [Tìm Measurement ID](https://support.google.com/analytics/answer/14183469) |
+Trình duyệt gửi Global Privacy Control hoặc Do Not Track sẽ bỏ qua GA4. Website gửi đường dẫn công khai để đếm lượt xem và bỏ tham số, phần sau dấu #, referrer và thông tin biểu mẫu. Nếu trình duyệt chặn thẻ hoặc người dùng từ chối theo dõi, có thể không thấy lượt truy cập trong Realtime.
 
-3. Bật **Enable reporting** để đọc dữ liệu trong **SEO Insights**. Bật **Enable website tracking** để website gắn thẻ Google nếu chưa có tích hợp khác gắn thẻ cho cùng luồng. Hai lựa chọn hoạt động độc lập. Bấm **Save all Google settings** rồi xác nhận nếu được hỏi.
-4. Bấm **Test Analytics connection** để kiểm tra quyền đọc báo cáo. Để kiểm tra thẻ, truy cập trang công khai và mở **Reports → Realtime** trong Analytics. Kết nối thành công vẫn có thể trả về báo cáo trống nếu tài sản mới hoặc khoảng ngày chưa có dữ liệu.
+| Giá trị | Ví dụ và nơi dùng |
+| --- | --- |
+| Measurement ID | `G-XXXXXXXXXX` lấy từ chi tiết luồng Web, dùng ở **Save tracking**. |
+| Property ID | `123456789` lấy từ **Admin → Property details**, dùng ở **Analytics Reporting**. |
+| Stream ID | Mã số của luồng tại **Data streams**, dùng để nhận diện luồng trong Google. |
 
-## 6. Kết nối Search Console và xác minh DNS khi cần
+Để đọc báo cáo, cấu hình thông tin xác thực dùng chung, cấp quyền **Viewer** trên property, nhập **GA4 Property ID** trong **Analytics Reporting**, bật và lưu báo cáo rồi bấm **Test Analytics connection**. Với OAuth, có thể cấp quyền và làm mới danh sách property. [Tìm Property ID](https://developers.google.com/analytics/devguides/reporting/data/v1/property-id) · [Quyền Analytics](https://support.google.com/analytics/answer/9305587)
 
-### Dùng tài sản đã xác minh
+## 6. Xác minh Search Console và bật báo cáo khi cần
 
-1. Mở Search Console bằng tài khoản sẽ kết nối. Nếu không thấy tài sản, nhờ chủ sở hữu thêm tài khoản ở **Settings → Users and permissions** với quyền phù hợp để đọc dữ liệu. **Full user** có thể xem toàn bộ dữ liệu. [Quyền Search Console](https://support.google.com/webmasters/answer/7687615)
-2. Trong **Google Insights → Google Search Console**, bấm **Refresh properties** và chọn đúng tài sản. Với **GSC Site URL** nhập tay, dùng `sc-domain:example.com` cho tài sản **Domain**, hoặc đúng tiền tố như `https://www.example.com/` cho tài sản **URL-prefix**.
-3. Bấm **Test Search Console connection**, bật **Enable reporting** rồi lưu. Mở **SEO Insights → Refresh** để lấy dữ liệu mới. Nếu báo cáo trống, đối chiếu đúng tài sản và khoảng ngày trong **Search Console → Performance**.
+1. Đăng nhập Search Console, mở danh sách property và chọn **Add property**. Chọn **Domain** với tên miền dạng `example.com` để bao phủ giao thức và tên miền phụ. Chọn **URL prefix** với tiền tố chính xác như `https://www.example.com/blog/` khi cần phạm vi nhỏ hơn. [Thêm property](https://support.google.com/webmasters/answer/34592)
+2. Chọn đúng loại property ở **Admin → Integrations → Google Search Console**. Với Domain, sao chép loại, tên và giá trị bản ghi DNS mà Google cung cấp. Với URL Prefix, chọn **HTML tag** tại Google rồi sao chép toàn bộ thẻ hoặc giá trị `content`. Bạn cũng có thể chọn DNS cho URL Prefix nếu Google đưa ra phương thức này.
+3. Lưu bằng **Save ownership verification**. Với DNS, nếu đã kết nối Cloudflare, chọn **Preview Cloudflare change**, kiểm tra bản ghi và chọn **Confirm DNS change**. Nếu tự quản lý DNS, mở **Add the DNS record manually** rồi sao chép từng trường vào nhà cung cấp DNS hiện tại. Với Cloudflare, vào **DNS → Records → Add record**. Chọn **DNS only** cho CNAME. Chỉ dùng `@` nếu Google chỉ định miền gốc của vùng. [Thêm bản ghi tại Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/)
+4. Chờ DNS cập nhật hoặc mở URL Prefix ở cửa sổ ẩn danh. Chọn **Check verification record**, sau đó trở lại đúng property trong Search Console và bấm **Verify**. Trạng thái phát hiện bản ghi dựa trên DNS hoặc HTML công khai. Google trực tiếp xác nhận quyền sở hữu. [Xác minh quyền sở hữu](https://support.google.com/webmasters/answer/9008080)
 
-### Chọn loại tài sản mới
+Search Performance Reporting là tùy chọn. Sau khi cấp quyền tài sản cho tài khoản OAuth hoặc Service Account, mở **Search Performance Reporting** và dùng Site URL suy ra từ cấu hình xác minh. Có thể nhập **GSC Site URL override** để giữ hoặc chọn một property báo cáo khác. Dùng `sc-domain:example.com` cho Domain hoặc tiền tố đầy đủ cho URL Prefix. Bật báo cáo, lưu và thử **Test Search Console connection**. [Quyền Search Console](https://support.google.com/webmasters/answer/7687615) · [Search Console API](https://developers.google.com/webmaster-tools/v1/sites/get)
 
-Trong bộ chọn tài sản của Search Console, bấm **Add property**. Chọn **Domain** và nhập tên miền trần như `example.com` để bao phủ các giao thức và tên miền phụ, rồi xác minh qua DNS. Chọn **URL prefix** và nhập đầy đủ tiền tố như `https://www.example.com/` nếu chỉ cần theo dõi đúng phạm vi đó. URL prefix hỗ trợ thêm các phương thức như thẻ HTML. [Các loại tài sản Search Console](https://support.google.com/webmasters/answer/34592)
-
-### Xác minh trong Search Console bằng TXT thủ công
-
-1. Trong màn hình xác minh của Google, chọn DNS và sao chép toàn bộ giá trị bắt đầu bằng `google-site-verification=`. Nếu Google có tích hợp với nhà cung cấp DNS của bạn, có thể làm theo hướng dẫn cấp quyền của Google ngay tại đó.
-2. Tại nhà cung cấp DNS đang phục vụ tên miền, tạo bản ghi **Type** = `TXT`. Nếu dùng Cloudflare, mở **DNS → Records → Add record**. **Name** là tên mà Google yêu cầu. Với miền gốc ở Cloudflare, thường nhập `@`. **Content** là toàn bộ chuỗi Google cấp. **TTL** là thời gian bộ phân giải DNS được phép lưu bản ghi, có thể để **Auto** ở Cloudflare. Với Cloudflare đã kết nối website, bạn cũng có thể dán giá trị tại **Advanced Search Console settings → Manual DNS TXT value**, rồi bấm **Preview manual TXT record → Confirm TXT record**.
-3. Nếu dùng bảng quản trị để đăng TXT, kiểm tra tên bản ghi trong bản xem trước. Nếu Google yêu cầu tên khác, đăng trực tiếp tại nhà cung cấp DNS. Khi bản ghi xuất hiện trên DNS công khai, quay lại Google và bấm **Verify**. Giữ bản ghi TXT để Google có thể kiểm tra lại quyền sở hữu. Sau đó làm mới danh sách tài sản trong bảng quản trị. [Xác minh quyền sở hữu với Google](https://support.google.com/webmasters/answer/9008080) · [Thêm bản ghi Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/)
-
-Với tài sản **URL prefix**, nếu dùng thẻ HTML của Google, nhập URL prefix và giá trị trong thuộc tính `content` của thẻ meta vào **HTML verification URL prefix** và **HTML verification token**. Bật **Publish HTML verification tag**, lưu, rồi bấm **Verify** trong Search Console. [Xác minh bằng thẻ HTML](https://support.google.com/webmasters/answer/9008080)
-
-### Xác minh tự động từ dashboard qua Cloudflare
-
-1. Chuẩn bị URL công khai, tài khoản Google đã kết nối và cấp quyền Search Console, hai API **Search Console** và **Site Verification**, cùng quyền quản lý DNS của vùng Cloudflare đang phục vụ tên miền. **Zone** là vùng DNS quản lý tên miền. **Nameserver** là máy chủ công khai trả lời truy vấn DNS cho vùng đó.
-2. Trong Cloudflare, mở **My Profile → API Tokens**. Nếu dùng giao diện Settings mới, mở **User settings → API credentials → API tokens**. Chọn **Create token → Edit zone DNS** để có quyền **DNS Write** (cũng có thể hiện là **DNS Edit**) dùng để ghi TXT. Thêm **Zone Read** để bảng quản trị tra cứu vùng. Chỉ chọn vùng của tên miền cần xác minh. Xem lại quyền, bấm **Create token** và sao chép token khi Cloudflare hiển thị. **Zone ID** là mã của vùng, lấy ở trang **Overview** khi cần. [Mẫu token Cloudflare](https://developers.cloudflare.com/fundamentals/api/reference/template/) · [Danh sách quyền Cloudflare](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)
-3. Trong **Admin → Integrations → Resend and Cloudflare**, nhập **Cloudflare API token** và bấm **Save configuration**. Có thể dùng token đã lưu hoặc token được cấu hình qua `CLOUDFLARE_API_TOKEN` trên máy chủ. Zone ID có thể bỏ trống nếu hệ thống tìm được vùng. Các trường Resend chỉ cần khi thiết lập email. [Tạo API token Cloudflare](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Tìm Zone ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
-4. Trong **Google Search Console** của bảng quản trị, bấm **Verify & connect**. Nếu được hỏi, bấm **Allow ownership verification** và chọn tài khoản Google đã kết nối. Kiểm tra tên và nội dung TXT trong bản xem trước, rồi bấm **Confirm TXT record and verify**.
-5. Nếu DNS đang cập nhật, bấm **Retry verification** sau khi TXT xuất hiện công khai. Nếu bảng quản trị cần đăng ký tài sản mới, bấm **Allow Search Console registration**. Khi thấy tài sản trong danh sách, làm mới, kiểm tra kết nối, bật báo cáo và lưu.
+Luồng OAuth nâng cao **Verify & connect** vẫn có trong phần báo cáo. Luồng này dùng quyền và API bổ sung để Google xác minh TXT hoặc đăng ký property. Chỉ cần dùng khi muốn thực hiện các thao tác đó từ Admin.
 
 ## 7. Đọc báo cáo bằng Service Account
 
-1. Trong Google Cloud, mở **IAM & Admin → Service Accounts** và chọn hoặc tạo tài khoản dịch vụ. Bật **Analytics Data API** hoặc **Search Console API** trong cùng dự án. Nếu tổ chức cho phép khóa JSON và bạn có quyền tạo, vào **Keys → Add key → Create new key → JSON**. Tệp có `type: service_account`, `client_email` và `private_key`. Dùng tệp này tại các ô Service Account. [Quyền, chính sách và cách tạo khóa](https://docs.cloud.google.com/iam/docs/keys-create-delete)
-2. Thêm `client_email` làm **Viewer** tại **GA4 → Admin → Property access management**. Với Search Console, nhờ chủ sở hữu tài sản đã xác minh thêm email tại **Settings → Users and permissions**.
-3. Trong bảng quản trị, chọn **Connection method → Service Account**. Mở **Advanced Analytics settings** hoặc **Advanced Search Console settings**, dán vào **Service Account JSON or Base64** và nhập **GA4 Property ID** hoặc **GSC Site URL** tương ứng. Bấm **Save all Google settings** và chạy nút kiểm tra của từng dịch vụ.
-4. Giữ khóa trong kho bí mật. Nếu private key đã xuất hiện trong chat, repo hoặc nơi chia sẻ, vô hiệu hóa khóa đó tại **Service Accounts → Keys** và thay khóa ở nơi còn sử dụng. [Quản lý khóa Service Account](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
+1. Trong Google Cloud, mở **IAM & Admin → Service Accounts**. Chọn hoặc tạo tài khoản, bật **Google Analytics Data API** và/hoặc **Google Search Console API** cho dự án. Khi chính sách tổ chức cho phép, chọn **Keys → Add key → Create new key → JSON**. [Tạo khóa JSON](https://docs.cloud.google.com/iam/docs/keys-create-delete)
+2. Trong **Google Reporting Credentials (Advanced)**, chọn **Service Account**, tải tệp JSON hoặc dán nội dung JSON hay chuỗi Base64 vào ô khóa, rồi lưu một lần. Sao chép email đã được trích xuất.
+3. Thêm email làm **Viewer** ở **GA4 → Admin → Property access management**. Trong Search Console, nhờ chủ sở hữu cấp quyền tại **Settings → Users and permissions**. Nhập property, lưu cấu hình báo cáo và kiểm tra từng kết nối.
+4. Nếu các dịch vụ dùng hai danh tính khác nhau, giữ hoặc nhập khóa riêng trong phần báo cáo tương ứng. Khóa riêng được ưu tiên, sau đó đến khóa dùng chung, rồi tới `GOOGLE_SERVICE_ACCOUNT_JSON` nếu cấu hình còn cho phép dự phòng. [Quản lý khóa Service Account](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
 
-Bản triển khai cũ có thể đọc `GA4_PROPERTY_ID`, `GSC_SITE_URL` và thông tin thẻ từ cấu hình cũ nếu chưa có bản ghi tương ứng. Khi dùng Service Account, `GOOGLE_SERVICE_ACCOUNT_JSON` là khóa dự phòng nếu dịch vụ chưa có khóa riêng. **Remove Service Account credential** xóa khóa đã lưu và tắt dự phòng cho dịch vụ đó.
+## 8. Kết nối Cloudflare dùng chung
+
+1. Thêm tên miền vào Cloudflare nếu cần. Với thiết lập DNS toàn phần, cập nhật nameserver ở đơn vị đăng ký tên miền và chờ Cloudflare xác nhận vùng hoạt động. [Thiết lập Cloudflare DNS](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/)
+2. Trong phần API Tokens của hồ sơ, chọn **Create Token** rồi dùng mẫu **Edit zone DNS**. Cấp **Zone Read** và **DNS Edit** (DNS Write). Giới hạn **Zone Resources** vào các vùng Resend và Search Console thực sự dùng. [Tạo token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) · [Danh sách quyền](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)
+3. Sao chép token, mở **Admin → Integrations → Cloudflare**, chọn **Save API token** rồi **Test Cloudflare connection**. Kiểm tra mặc định và danh sách vùng trong từng tích hợp. Khi có nhiều vùng, chọn vùng phù hợp với tên miền gửi, tên miền nhận hoặc tên bản ghi xác minh. Một token có thể dùng cho nhiều vùng.
+4. Nếu không tìm thấy vùng, kiểm tra phạm vi token, **Zone Read** và trạng thái vùng. Nếu có thể xem trước nhưng chưa áp dụng được, kiểm tra **DNS Edit**. Kiểm tra kết nối chỉ đọc DNS. Việc áp dụng bản ghi đã xác nhận mới kiểm tra được quyền ghi.
 
 ## Xử lý lỗi thường gặp
 
@@ -139,22 +131,24 @@ Bản triển khai cũ có thể đọc `GA4_PROPERTY_ID`, `GSC_SITE_URL` và th
 | Cloudflare không ghi được TXT hoặc Google chưa xác minh | Kiểm tra nameserver công khai, vùng DNS, phạm vi token và bản ghi TXT. Với luồng tự động, dùng **Retry verification** khi TXT đã xuất hiện. Với luồng thủ công, bấm **Verify** tại Search Console. |
 | Hết hạn mức hoặc lỗi tạm thời | Thử lại sau. Nếu có dữ liệu lưu trước đó, SEO Insights có thể hiển thị dữ liệu này kèm trạng thái. |
 
-### Resend và Cloudflare
+### Resend
 
-Trong **Resend and Cloudflare**, nhập Resend API key có quyền Full access và Cloudflare token có **Zone Read** và **DNS Edit**. Điền tên miền gửi và địa chỉ gửi thuộc tên miền đó. Bỏ trống tên miền nhận và Webhook site origin nếu chỉ gửi thư. Dùng tên miền phụ để nhận nếu tên miền chính đã có nhà cung cấp thư. Để ghi nhận lượt mở, bật Open Tracking trong Resend và điền địa chỉ HTTPS của website cho webhook. Dashboard có thể lấy signing secret tự động.
+Tại **Resend**, nhập Resend API key có quyền Full access, tên miền gửi và địa chỉ gửi. Chỉ nhập tên miền nhận nếu cần nhận thư. Để theo dõi lượt mở, bật Open Tracking trong Resend và nhập địa chỉ HTTPS của website cho webhook.
 
-Dùng **Validate**, xem trước DNS, bấm **Confirm and provision**, rồi kiểm tra xác minh trước khi bật Resend. Khi xem trước, Resend có thể tạo hoặc cập nhật khả năng gửi và nhận của tên miền. Webhook tùy chọn gửi sự kiện `email.opened` có chữ ký vào `/api/v1/webhooks/resend`. [Resend domains](https://resend.com/docs/api-reference/domains/create-domain), [Resend webhooks](https://resend.com/docs/api-reference/webhooks/create-webhook), [Cloudflare DNS](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/).
+Chọn **Validate** và **Preview DNS changes**. Nếu dùng Cloudflare, xác nhận bản xem trước. Nếu tự thêm DNS, dùng bảng sao chép từng trường, sau đó chọn **I added the records. Verify in Resend**. Kiểm tra xác minh trước khi bật Resend. Bước xem trước có thể chuẩn bị tên miền bên Resend. Webhook tùy chọn gửi sự kiện có chữ ký tới `/api/v1/webhooks/resend`. [Resend domains](https://resend.com/docs/api-reference/domains/create-domain) · [Resend webhooks](https://resend.com/docs/api-reference/webhooks/create-webhook)
 
-### Nhập cấu hình từ bản triển khai cũ
+### Tương thích và nhập cấu hình cũ
 
-Google Insights không cần chạy di trú cho các bản ghi tích hợp hiện có. Với bản triển khai trước khi có trang Integrations, vẫn có thể chạy công cụ nhập cũ từ mã nguồn đã cài dependencies, sử dụng cùng MongoDB và `INTEGRATIONS_MASTER_KEY` với máy chủ. Nếu bản cũ dùng `RESEND_API` để ký liên kết Insider, đặt cùng giá trị cũ cho `INSIDER_TOKEN_SECRET` để các liên kết đã gửi tiếp tục hoạt động.
+Cloudflare, Resend và Google tiếp tục dùng bộ sưu tập `RuntimeIntegration`. Không cần đổi bộ sưu tập hoặc dựng lại dữ liệu. Với một token Cloudflare cũ dùng chung, Admin sẽ tạo cấu hình tập trung khi mở Integrations. Nếu phát hiện các token khác nhau, cấu hình cũ tiếp tục phục vụ từng tích hợp trong khi quản trị viên chọn một nguồn hiện có hoặc lưu token bao phủ các vùng cần dùng. Kiểm tra thành công sẽ dọn các bản sao đã mã hóa trùng token đang dùng. Token khác biệt được giữ trong bản ghi cũ để có thể khôi phục. Cấu hình Cloudflare đã lưu có ưu tiên hơn biến môi trường và bản ghi cũ. Chế độ ngắt kết nối vẫn giữ các bản ghi DNS hiện có.
+
+Tài sản báo cáo, quyền OAuth, khóa Service Account riêng và trạng thái tracking được giữ lại. Nếu chưa có bản ghi tương ứng, hệ thống vẫn đọc cấu hình và biến môi trường cũ. Các website GA4 đang hoạt động cần rà soát mục Enhanced measurement ở bước 5 để tránh đếm trùng lượt xem.
+
+Với bản triển khai trước khi có Integrations, có thể xem trước rồi nhập các cấu hình cũ bằng công cụ sau trên MongoDB mục tiêu. Nếu bản cũ dùng `RESEND_API` để ký liên kết Insider, giữ cùng giá trị ký dưới `INSIDER_TOKEN_SECRET`.
 
 ```bash
 npx tsx scripts/migrate-integrations.ts
 npx tsx scripts/migrate-integrations.ts --apply
 ```
-
-Lần chạy đầu xem trước kết quả. Công cụ giữ các bản ghi đã có. Sau khi nhập và kiểm tra thư, webhook, thẻ và báo cáo, có thể bỏ các biến cũ khi không còn cần để khôi phục phiên bản trước. Xóa HTML bài viết đã lưu trên CDN nếu bản sao cũ còn hiện thẻ khác.
 
 ### Kiểm tra thực tế trước khi triển khai
 

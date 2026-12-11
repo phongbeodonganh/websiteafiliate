@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateKeyPairSync } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { GET, POST } from '@/app/api/v1/cms/integrations/google/route';
 import { GET as callback } from '@/app/api/v1/integrations/google/callback/route';
@@ -9,11 +10,12 @@ import { connectToDatabase } from '@/lib/db/mongodb';
 import { publicIntegrations } from '@/lib/integrations/public';
 import { credential, IntegrationModel, readIntegration, saveIntegration } from '@/lib/integrations/store';
 import { googleScopes } from '@/lib/google/provider';
+import { hasVerificationMeta, isPublicVerificationAddress } from '@/lib/google/public-verification';
 
 const mocks = vi.hoisted(() => ({
   authorize: vi.fn(), exchange: vi.fn(), refresh: vi.fn(), info: vi.fn(),
   accounts: vi.fn(), streams: vi.fn(), sites: vi.fn(), site: vi.fn(), add: vi.fn(),
-  ga: vi.fn(), gsc: vi.fn(), getToken: vi.fn(), insert: vi.fn(), ns: vi.fn(), txt: vi.fn(),
+  ga: vi.fn(), gsc: vi.fn(), getToken: vi.fn(), insert: vi.fn(), ns: vi.fn(), txt: vi.fn(), cname: vi.fn(), lookup: vi.fn(),
   nonce: '', email: 'owner@example.test', subject: 'mock-subject',
 }));
 
@@ -46,7 +48,8 @@ vi.mock('googleapis', () => ({
 vi.mock('node:dns/promises', () => ({ Resolver: class {
   resolveNs(name: string) { return mocks.ns(name); }
   resolveTxt(name: string) { return mocks.txt(name); }
-} }));
+  resolveCname(name: string) { return mocks.cname(name); }
+}, lookup: mocks.lookup }));
 
 const site = 'https://www.example.test';
 const endpoint = site + '/api/v1/cms/integrations/google';
@@ -58,6 +61,10 @@ const accessToken = 'mock-access-token';
 const searchDomain = 'sc-domain:example.test';
 const baseScopes = [googleScopes.analytics, googleScopes['search-console']];
 const dnsValue = 'google-site-verification=fixture-value';
+const testServiceAccount = {
+  type: 'service_account', client_email: 'reader@example.test',
+  private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+};
 
 async function user(role: 'admin' | 'editor' = 'admin') {
   const record = await UserModel.create({ username: role, role, status: 'active', password_hash: 'fixture' });
@@ -329,7 +336,7 @@ describe('shared Google OAuth', () => {
 
   it('preserves legacy environments and tracking, keeps the encrypted Service Account across method switches, and clears only OAuth grants on disconnect', async () => {
     const { token } = await user();
-    vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_JSON', Buffer.from(JSON.stringify({ client_email: 'reader@example.test', private_key: '-----BEGIN PRIVATE KEY-----\nmock-key\n-----END PRIVATE KEY-----' })).toString('base64'));
+    vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_JSON', Buffer.from(JSON.stringify(testServiceAccount)).toString('base64'));
     vi.stubEnv('GA4_PROPERTY_ID', '123');
     vi.stubEnv('GSC_SITE_URL', searchDomain);
     await SettingModel.updateOne({}, { $set: { googleAnalyticsId: 'G-FIXTURE01', googleSiteVerification: 'fixture-meta' } });
@@ -355,6 +362,85 @@ describe('shared Google OAuth', () => {
 function stream(propertyId: string, id: string, url: string, measurementId = 'G-FIXTURE01') {
   return { name: 'properties/' + propertyId + '/dataStreams/' + id, displayName: 'Website ' + id, type: 'WEB_DATA_STREAM', webStreamData: { defaultUri: url, measurementId } };
 }
+
+describe('credential-free Google setup', () => {
+  it('derives a Domain reporting property and detects a manual TXT record without Google authorization', async () => {
+    const { token } = await user();
+    const body = { action: 'save-service', service: 'search-console', revision: null, verificationEnabled: true };
+    const config = { propertyType: 'domain', property: 'example.test', method: 'dns', dnsName: '@', token: dnsValue };
+    const { data: { settings: { search } } } = await action(token, { ...body, config });
+    expect(search).toMatchObject({ siteUrl: searchDomain, reportingEnabled: false, verificationEnabled: true });
+    const check = { action: 'check-record', revision: search.revision };
+    expect((await action(token, check)).data.settings.search.verificationCheck.status).toBe('awaiting');
+    mocks.txt.mockResolvedValue([['google-site-verification=', 'fixture-value']]);
+    expect((await action(token, check)).data.settings.search.verificationCheck.status).toBe('detected');
+    expect(mocks.txt).toHaveBeenCalledWith('example.test');
+    expect(mocks.site).not.toHaveBeenCalled();
+    expect(mocks.authorize).not.toHaveBeenCalled();
+    await action(token, { ...body, revision: search.revision, config: { ...config, dnsName: 'private.other.test.' } }, 400);
+    await action(token, { ...body, revision: search.revision, config: { ...config, method: 'meta' } }, 400);
+  });
+
+  it('preserves an exact prefix, publishes a single parsed meta token, and rejects private HTML destinations', async () => {
+    const { token } = await user();
+    const prefix = 'https://www.example.test/News/%7eListings/';
+    const body = { action: 'save-service', service: 'search-console', revision: null, verificationEnabled: true };
+    const config = { propertyType: 'url-prefix', property: prefix, method: 'meta', token: '<meta content="fixture-value" name="google-site-verification" />' };
+    await action(token, { ...body, config: { ...config, token: config.token + '<script>alert(1)</script>' } }, 400);
+    const { data: { settings: { search } } } = await action(token, { ...body, config });
+    expect(search.siteUrl).toBe(prefix);
+    expect(search.config.token).toBe('fixture-value');
+    expect((await publicIntegrations('www.example.test')).verification).toBe('fixture-value');
+    mocks.lookup.mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }]);
+    expect((await action(token, { action: 'check-record', revision: search.revision }, 400)).message).toContain('public IP addresses');
+    expect((await read(token)).search.verificationCheck.status).toBe('error');
+    expect(hasVerificationMeta('<html><head><!-- <meta name="google-site-verification" content="fixture-value"> --><title>Site</title></head><body><meta name="google-site-verification" content="fixture-value"></body></html>', 'fixture-value')).toBe(false);
+    expect(hasVerificationMeta('<!doctype html><html><head><script src="/test.js"></script><meta content="fixture-value" name="google-site-verification"></head></html>', 'fixture-value')).toBe(true);
+    expect(['::1', '::ffff:127.0.0.1', 'fd00::1', 'fe80::1', '169.254.169.254', '100.100.100.200'].every((ip) => !isPublicVerificationAddress(ip))).toBe(true);
+    expect(isPublicVerificationAddress('2606:4700::1111')).toBe(true);
+  });
+
+  it('detects Google CNAME verification for an exact URL Prefix property', async () => {
+    const { token } = await user();
+    const { data: { settings: { search } } } = await action(token, {
+      action: 'save-service', service: 'search-console', revision: null, verificationEnabled: true,
+      config: { propertyType: 'url-prefix', property: site + '/news/', method: 'dns',
+        dnsType: 'CNAME', dnsName: 'verification', token: 'gv-fixture.dv.googlehosted.com.' },
+    });
+    mocks.cname.mockResolvedValueOnce(['gv-fixture.dv.googlehosted.com']);
+    expect((await action(token, { action: 'check-record', revision: search.revision })).data.settings.search.verificationCheck.status).toBe('detected');
+    expect(mocks.cname).toHaveBeenCalledWith('verification.www.example.test');
+  });
+
+  it('shares one encrypted Service Account for independent reporting tests', async () => {
+    const { token } = await user();
+    const json = testServiceAccount;
+    const serviceAccount = Buffer.from(JSON.stringify(json)).toString('base64');
+    const save = { action: 'save-account', revision: null, method: 'service-account', clientId: '' };
+    await action(token, { ...save, serviceAccount: JSON.stringify({ ...json, type: 'authorized_user' }) }, 400);
+    await action(token, { ...save, serviceAccount: JSON.stringify({ ...json, private_key: '-----BEGIN PRIVATE KEY-----\ninvalid\n-----END PRIVATE KEY-----' }) }, 400);
+    const { data: { settings } } = await action(token, { ...save, serviceAccount });
+    expect(settings.account.serviceAccountEmail).toBe(json.client_email);
+    expect(JSON.stringify(settings)).not.toContain('BEGIN PRIVATE KEY');
+    expect(JSON.stringify(settings)).not.toContain(serviceAccount);
+    expect((await readIntegration('google-account', true))?.credentials?.serviceAccount).toMatch(/^v1\./);
+    await action(token, { action: 'save-service', service: 'analytics', revision: null, config: { propertyId: '100' }, reportingEnabled: true });
+    const search = await action(token, { action: 'save-service', service: 'search-console', revision: null,
+      config: { propertyType: 'domain', property: 'example.test', method: 'dns', token: dnsValue }, verificationEnabled: true, reportingEnabled: true });
+    await action(token, { action: 'test', service: 'analytics' });
+    await action(token, { action: 'test', service: 'search-console' });
+    expect(mocks.ga.mock.lastCall?.[0].property).toBe('properties/100');
+    expect(mocks.gsc.mock.lastCall?.[0].siteUrl).toBe(searchDomain);
+    const saved = await action(token, { action: 'save-service', service: 'search-console', revision: search.data.settings.search.revision,
+      config: { property: 'another.test' } });
+    expect(saved.data.settings.search.siteUrl).toBe(searchDomain);
+    const disabled = await action(token, { action: 'save-service', service: 'search-console', revision: saved.data.settings.search.revision,
+      config: {}, reportingEnabled: false });
+    expect(disabled.data.settings.search).toMatchObject({ verificationEnabled: true, reportingEnabled: false });
+    expect((await readIntegration('analytics', true))?.credentials?.serviceAccount).toBeUndefined();
+    expect((await readIntegration('search-console', true))?.credentials?.serviceAccount).toBeUndefined();
+  });
+});
 
 describe('automatic discovery and reporting', () => {
   it('distinguishes a missing GA4 property from one with no matching web stream', async () => {

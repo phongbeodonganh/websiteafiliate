@@ -23,7 +23,11 @@ export const resources = {
   dataAccess: ['Manage App Data Access', 'https://support.google.com/cloud/answer/15549135'],
   verificationExceptions: ['When OAuth verification is unnecessary', 'https://support.google.com/cloud/answer/13464323'],
   analytics: ['Open Google Analytics', 'https://analytics.google.com/'],
-  gaSetup: ['Set up Google Analytics 4', 'https://support.google.com/analytics/answer/14183469'],
+  gaSetup: ['Set up Google Analytics 4', 'https://support.google.com/analytics/answer/9304153'],
+  gaMeasurement: ['Find the web Measurement ID', 'https://support.google.com/analytics/answer/12270356'],
+  gaRealtime: ['Check the Realtime report', 'https://support.google.com/analytics/answer/9271392'],
+  gaDebug: ['Monitor events in DebugView', 'https://support.google.com/analytics/answer/7201382'],
+  gaPageViews: ['Configure GA4 page views', 'https://developers.google.com/analytics/devguides/collection/ga4/views'],
   gaAccess: ['Manage Analytics access', 'https://support.google.com/analytics/answer/9305587'],
   gaAdmin: ['Google Analytics Admin API', 'https://developers.google.com/analytics/devguides/config/admin/v1'],
   gaData: ['Google Analytics Data API', 'https://developers.google.com/analytics/devguides/reporting/data/v1'],
@@ -36,12 +40,16 @@ export const resources = {
   verifyApi: ['Google Site Verification API', 'https://developers.google.com/site-verification'],
   cfDashboard: ['Open Cloudflare', 'https://dash.cloudflare.com/'],
   cfTokens: ['Create a Cloudflare API token', 'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/'],
+  cfPermissions: ['Cloudflare API token permissions', 'https://developers.cloudflare.com/fundamentals/api/reference/permissions/'],
+  cfNameservers: ['Set up Cloudflare authoritative DNS', 'https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/'],
   cfZone: ['Find the Cloudflare Zone ID', 'https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/'],
   cfRecords: ['Create DNS records', 'https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/'],
   cfDns: ['Manage DNS records in Cloudflare', 'https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/'],
   cfTtl: ['Cloudflare DNS TTL', 'https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/'],
   serviceKeys: ['Create a service account key', 'https://docs.cloud.google.com/iam/docs/keys-create-delete'],
   keySafety: ['Manage service account keys safely', 'https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys'],
+  resendDomains: ['Verify domains in Resend', 'https://resend.com/docs/dashboard/domains/introduction'],
+  resendKeys: ['Resend API key permissions', 'https://resend.com/docs/api-reference/api-keys/create-api-key'],
 } as const satisfies Record<string, Reference>;
 
 type Resource = keyof typeof resources;
@@ -79,42 +87,51 @@ export const oauthAddress = {
   canonical: ['Set Canonical Domain URL in Website Configuration to the public website address. SEO and property discovery use that address even when your dashboard runs on localhost. A production deployment can use a valid public site origin as a fallback when APP_BASE_URL is unset.', 'Đặt Canonical Domain URL trong phần cấu hình website thành địa chỉ công khai. SEO và chức năng tìm tài sản Google vẫn dùng địa chỉ này khi bảng quản trị chạy ở localhost. Nếu chưa đặt APP_BASE_URL, bản chạy thật có thể dùng địa chỉ gốc của website công khai nếu hợp lệ.'],
 } satisfies { title: LocalText; purpose: LocalText; requires: LocalText; steps: LocalText[]; canonical: LocalText };
 
-const searchParts: Part[] = [
-  {
-    title: ['Use an existing verified property', 'Dùng property đã xác minh'],
-    steps: [
-      ['Connect a Google account that can open the property in Search Console. A property owner can add your account under Settings → Users and permissions.', 'Kết nối tài khoản Google có quyền mở property trong Search Console. Chủ sở hữu có thể cấp quyền tại Settings → Users and permissions.'],
-      ['In the dashboard, click Refresh properties, choose the matching property, then click Test Search Console connection. Enable reporting and save when ready.', 'Trong bảng quản trị, bấm Refresh properties, chọn đúng property rồi bấm Test Search Console connection. Bật Enable reporting và lưu khi sẵn sàng.'],
-    ],
-  },
-  {
-    title: ['Add a property in Search Console', 'Thêm tài sản trong Search Console'],
-    links: ['search'],
-    values: ['domain'],
-    steps: [
-      ['In Search Console, open the property selector, choose Add property → Domain, paste the domain shown here, and continue to DNS verification.', 'Trong Search Console, mở danh sách property, chọn Add property → Domain, dán tên miền hiển thị ở đây và tiếp tục tới bước xác minh DNS.'],
-      ['If Google offers your DNS provider, you can authorize the provider through Search Console. Otherwise copy the TXT value for manual verification below.', 'Nếu Google hiển thị nhà cung cấp DNS của bạn, có thể cấp quyền cho nhà cung cấp ngay từ Search Console. Nếu không, sao chép giá trị TXT để xác minh thủ công theo mục bên dưới.'],
-    ],
-  },
-  {
-    title: ['Publish a Google TXT record manually', 'Đăng bản ghi TXT của Google thủ công'],
-    links: ['cfDns'],
-    steps: [
-      ['In Search Console, select the manual TXT option and copy the whole value beginning with google-site-verification=.', 'Trong Search Console, chọn tùy chọn TXT thủ công và sao chép toàn bộ giá trị bắt đầu bằng google-site-verification=.'],
-      ['At the active DNS provider, add a TXT record. Use the name Google specifies (usually @ for the root of the zone in Cloudflare), paste the complete value into Content, and leave TTL on Auto if available. If Cloudflare is connected to this dashboard, you can use Advanced Search Console settings → Manual DNS TXT value → Preview manual TXT record → Confirm TXT record.', 'Tại nhà cung cấp DNS đang phục vụ tên miền, thêm bản ghi loại TXT. Nhập tên Google yêu cầu (thường là @ cho miền gốc trong Cloudflare), dán toàn bộ giá trị vào Content và để TTL là Auto nếu có. Nếu đã kết nối Cloudflare với bảng quản trị, có thể dùng Advanced Search Console settings → Manual DNS TXT value → Preview manual TXT record → Confirm TXT record.'],
-      ['Check that the record name in the dashboard preview matches the name Google requires. If Google expects another name, publish it directly at the DNS provider.', 'Kiểm tra tên bản ghi trong bản xem trước có khớp tên Google yêu cầu. Nếu Google yêu cầu tên khác, hãy đăng trực tiếp tại nhà cung cấp DNS.'],
-      ['Once public DNS shows the record, click Verify in Search Console. Keep the TXT so Google can recheck ownership. Return here and refresh properties. With a Service Account, grant it access and enter the property ID for Search Console manually.', 'Khi bản ghi xuất hiện trên DNS công khai, bấm Verify trong Search Console. Giữ bản ghi TXT để Google có thể kiểm tra lại quyền sở hữu. Quay lại đây và làm mới danh sách. Nếu dùng Service Account, cấp quyền cho email của tài khoản đó và nhập định danh tài sản Search Console thủ công.'],
-    ],
-  },
-  {
-    title: ['Verify and connect from the dashboard', 'Xác minh và kết nối từ bảng quản trị'],
-    steps: [
-      ['Prepare the public Canonical Domain URL, a connected Google account with Search Console access, the Search Console and Site Verification APIs, and a Cloudflare token for the active DNS zone.', 'Chuẩn bị Canonical Domain URL công khai, tài khoản Google đã kết nối và cấp quyền Search Console, hai API Search Console và Site Verification, cùng API token Cloudflare cho vùng DNS đang hoạt động.'],
-      ['Click Verify & connect. If prompted, click Allow ownership verification and use the connected Google account. Review the TXT name and value, then click Confirm TXT record and verify.', 'Bấm Verify & connect. Nếu có yêu cầu, bấm Allow ownership verification rồi chọn tài khoản Google đã kết nối. Kiểm tra tên và giá trị TXT, sau đó bấm Confirm TXT record and verify.'],
-      ['Use Retry verification if DNS is still updating. If Google needs permission to add the verified property, click Allow Search Console registration. When the property appears, refresh the list, test the connection, enable reporting, and save.', 'Bấm Retry verification nếu DNS đang cập nhật. Nếu Google cần quyền thêm tài sản đã xác minh, bấm Allow Search Console registration. Khi tài sản xuất hiện, làm mới danh sách, kiểm tra kết nối, bật báo cáo rồi lưu.'],
-    ],
-  },
-];
+const domainProperty: Part = {
+  title: ['Create and verify a Domain property', 'Tạo và xác minh property Domain'],
+  values: ['domain'],
+  links: ['search', 'searchSetup'],
+  steps: [
+    ['Sign in, open the property selector, and choose Add property. Under Domain, enter the domain without a protocol or path, such as example.com, and continue.', 'Đăng nhập, mở danh sách property rồi chọn Add property. Chọn Domain, nhập tên miền không có giao thức hay đường dẫn, ví dụ example.com, rồi tiếp tục.'],
+    ['In the DNS ownership prompt, copy the record type, name and value Google provides. If Google offers a provider sign-in, look for the option to add the DNS record yourself.', 'Trong phần xác minh DNS, sao chép loại, tên và giá trị bản ghi Google hiển thị. Nếu Google đề xuất đăng nhập nhà cung cấp, chọn cách tự thêm bản ghi DNS.'],
+    ['In Admin → Integrations → Google Search Console, choose Domain Property. Review the suggested domain, enter the record fields, and choose Save ownership verification.', 'Vào Admin → Integrations → Google Search Console, chọn Domain Property. Kiểm tra tên miền được gợi ý, nhập bản ghi rồi chọn Save ownership verification.'],
+    ['With Cloudflare connected, choose Preview Cloudflare change, review the zone and fields, then Confirm DNS change. Otherwise expand Add the DNS record manually and copy the fields to your DNS provider.', 'Khi đã kết nối Cloudflare, chọn Preview Cloudflare change, kiểm tra vùng và trường rồi chọn Confirm DNS change. Nếu tự thêm, mở Add the DNS record manually và sao chép từng trường sang nhà cung cấp DNS.'],
+    ['Allow DNS time to propagate. Use Check verification record to see whether public DNS can resolve the entry, then select Verify on the same property in Search Console. Confirm the property opens from the property selector.', 'Chờ DNS cập nhật. Dùng Check verification record để xem bản ghi đã hiện công khai rồi chọn Verify trên đúng property trong Search Console. Kiểm tra có thể mở property từ danh sách.'],
+    ['If it fails, check that the record is in the authoritative zone, the DNS provider did not append the domain twice, and the selected type and value match Google. Keep previous verification records.', 'Nếu lỗi, kiểm tra đúng vùng DNS có thẩm quyền, tên miền không bị nối hai lần và loại cùng giá trị khớp với Google. Giữ các bản ghi xác minh cũ.'],
+  ],
+};
+
+const prefixProperty: Part = {
+  title: ['Create and verify a URL Prefix property', 'Tạo và xác minh property URL Prefix'],
+  links: ['search', 'ownership'],
+  steps: [
+    ['In Search Console, open the property selector and choose Add property → URL prefix. Copy the exact prefix, such as https://www.example.com/blog/. Protocol, hostname and path determine which pages Google includes.', 'Trong Search Console, mở danh sách property rồi chọn Add property → URL prefix. Sao chép đúng tiền tố, ví dụ https://www.example.com/blog/. Giao thức, tên máy chủ và đường dẫn quyết định phạm vi.'],
+    ['In ownership verification, select HTML tag and copy the complete meta tag or its content value. In Admin, choose URL Prefix Property and HTML meta tag, enter the exact URL and tag, then choose Save ownership verification.', 'Trong phần xác minh, chọn HTML tag và sao chép toàn bộ thẻ meta hoặc giá trị content. Trong Admin, chọn URL Prefix Property và HTML meta tag, nhập đúng URL và thẻ rồi chọn Save ownership verification.'],
+    ['Click Check verification record. Once the tag is detected in the public HTML, return to Search Console and click Verify. If the public page redirects, check that the destination can be opened anonymously and serves the same tag.', 'Bấm Check verification record. Khi phát hiện thẻ trong HTML công khai, quay lại Search Console và bấm Verify. Nếu trang chuyển hướng, kiểm tra trang đích mở được khi chưa đăng nhập và có thẻ đó.'],
+    ['To use DNS instead, choose Domain name provider in Google’s verification methods. Copy the supplied DNS fields, select DNS record in Admin, and follow the same preview or manual DNS steps as for a Domain property.', 'Nếu dùng DNS, chọn Domain name provider trong các phương thức của Google. Sao chép các trường DNS, chọn DNS record trong Admin rồi thực hiện các bước xem trước hoặc cấu hình thủ công như với Domain.'],
+  ],
+};
+
+const manualDns: Part = {
+  title: ['Add a DNS record manually in Cloudflare', 'Thêm bản ghi DNS thủ công trong Cloudflare'],
+  links: ['cfDashboard', 'cfDns'],
+  steps: [
+    ['Sign in to Cloudflare and open the zone currently serving the record’s domain. In DNS → Records, choose Add record.', 'Đăng nhập Cloudflare và mở vùng đang phục vụ tên miền của bản ghi. Trong DNS → Records, chọn Add record.'],
+    ['Use the exact Type, Name, and Content or Target supplied by Google. The root name @ is only correct when Google specifies the root of that zone. For a CNAME, choose DNS only. Use Auto TTL if Google gives no other instruction.', 'Nhập đúng Type, Name và Content hoặc Target theo Google. Chỉ dùng @ khi Google chỉ định miền gốc của vùng. Với CNAME, chọn DNS only. Dùng TTL Auto nếu Google không chỉ dẫn khác.'],
+    ['Save the record. Keep email, website and existing verification records. If a CNAME conflicts, review what the existing record does before changing anything. Wait for propagation, check the record in Admin, and select Verify in Search Console.', 'Lưu bản ghi. Giữ nguyên bản ghi email, website và bản ghi xác minh hiện có. Nếu CNAME xung đột, kiểm tra chức năng của bản ghi hiện hữu trước khi thay đổi. Chờ DNS cập nhật, kiểm tra trong Admin và chọn Verify tại Search Console.'],
+  ],
+};
+
+const searchReporting: Part = {
+  title: ['Connect optional Search Performance Reporting', 'Kết nối báo cáo hiệu suất tìm kiếm tùy chọn'],
+  links: ['searchApi', 'searchAccess'],
+  steps: [
+    ['Enable Google Search Console API in the Google Cloud project used by your reporting credentials. In Search Console, a property owner can open Settings → Users and permissions to grant your Google account or Service Account access. Full access is a practical starting point for search reporting.', 'Bật Google Search Console API trong dự án Google Cloud của thông tin báo cáo. Chủ sở hữu property có thể vào Settings → Users and permissions để cấp quyền cho tài khoản Google hoặc Service Account. Quyền Full là lựa chọn phù hợp để bắt đầu.'],
+    ['For OAuth, open Google Reporting Credentials, save a Web application client with the displayed callback URI, and connect the Google account. Under Search Performance Reporting, allow Search Console access and refresh properties if needed.', 'Với OAuth, mở Google Reporting Credentials, lưu ứng dụng Web với URI chuyển hướng hiển thị rồi kết nối tài khoản Google. Trong Search Performance Reporting, cấp quyền Search Console và làm mới danh sách property nếu cần.'],
+    ['For Service Account, save one shared key under Google Reporting Credentials and grant the displayed email property access. Use a property from ownership setup or enter the exact override. Examples are sc-domain:example.com and https://www.example.com/blog/.', 'Với Service Account, lưu một khóa dùng chung tại Google Reporting Credentials và cấp quyền property cho email hiển thị. Dùng property đã xác minh hoặc nhập mã thay thế chính xác, ví dụ sc-domain:example.com và https://www.example.com/blog/.'],
+    ['Enable search performance reporting, save, then choose Test Search Console connection. Disabling reporting keeps your ownership records in place.', 'Bật báo cáo hiệu suất tìm kiếm, lưu rồi chọn Test Search Console connection. Tắt báo cáo vẫn giữ bản ghi xác minh.'],
+  ],
+};
 
 export const guides = {
   account: {
@@ -170,22 +187,28 @@ export const guides = {
         ],
       },
       {
-        title: ['Select the stream and start tracking', 'Chọn luồng và bật theo dõi'],
+        title: ['Enable website tracking and check a visit', 'Bật theo dõi và kiểm tra lượt truy cập'],
         values: ['property', 'measurement'],
+        links: ['gaMeasurement', 'gaRealtime', 'gaDebug'],
         steps: [
-          ['In this dashboard, connect Google, allow GA4 access if prompted, and click Refresh properties. Select the web stream if more than one matches. Discovery fills the numeric Property ID for reports and the G- Measurement ID for tracking.', 'Trong bảng quản trị, kết nối Google, cấp quyền GA4 nếu được hỏi rồi bấm Refresh properties. Chọn luồng web nếu có nhiều luồng phù hợp. Hệ thống tự điền Property ID dạng số cho báo cáo và Measurement ID bắt đầu bằng G- cho theo dõi.'],
-          ['Turn on Enable reporting to read existing GA4 data. Turn on Enable website tracking to publish the Google tag if it is not already installed by another integration. Click Save all Google settings.', 'Bật Enable reporting để đọc dữ liệu GA4. Bật Enable website tracking để website gắn thẻ Google nếu chưa có tích hợp khác gắn thẻ. Bấm Save all Google settings.'],
-          ['Use Test Analytics connection to check access to the numeric Property ID. To check tracking, visit the public site and open Reports → Realtime in Google Analytics.', 'Bấm Test Analytics connection để kiểm tra quyền đọc tài sản theo Property ID dạng số. Để kiểm tra thẻ theo dõi, truy cập website công khai rồi mở Reports → Realtime trong Google Analytics.'],
+          ['Open Admin → Data collection and modification → Data streams → Web and select the stream for this site. Copy the Measurement ID shown in its details, such as G-XXXXXXXXXX.', 'Vào Admin → Data collection and modification → Data streams → Web rồi chọn luồng của website. Sao chép Measurement ID trong phần chi tiết, ví dụ G-XXXXXXXXXX.'],
+          ['In the stream’s Enhanced measurement settings, open Page views → Show advanced settings and turn off Page changes based on browser history events. This site sends its own page views during navigation.', 'Trong Enhanced measurement của luồng, mở Page views → Show advanced settings rồi tắt Page changes based on browser history events. Website tự gửi lượt xem khi chuyển trang.'],
+          ['In Admin → Integrations → Google Analytics 4, paste the Measurement ID, switch on Enable website tracking, and choose Save tracking. The website loads the Google tag for public visits. Remove any other Google tag for the same stream.', 'Trong Admin → Integrations → Google Analytics 4, dán Measurement ID, bật Enable website tracking rồi chọn Save tracking. Website tự tải thẻ Google cho trang công khai. Gỡ thẻ Google trùng cho cùng luồng.'],
+          ['Use Check tracking tag to check publication. Visit the public website with analytics allowed and navigate to another page. In the correct GA4 property, open Reports → Realtime or use DebugView with a debug session to confirm events arrived.', 'Dùng Check tracking tag để kiểm tra đã đăng thẻ. Mở website công khai với quyền theo dõi được cho phép rồi chuyển trang. Trong đúng property GA4, mở Reports → Realtime hoặc dùng DebugView trong phiên gỡ lỗi để xác nhận sự kiện.'],
+          ['If data is missing, compare the saved G- ID with the Web stream, check your browser’s tracking protection, consent and extensions, and allow time for processing. A script on the page confirms publication only.', 'Nếu thiếu dữ liệu, đối chiếu mã G- đã lưu với luồng Web, kiểm tra chế độ chống theo dõi, quyền và tiện ích trình duyệt, rồi chờ hệ thống xử lý. Có thẻ trên trang chỉ xác nhận việc xuất bản.'],
         ],
       },
       {
-        title: ['Manual fallback', 'Nhập thủ công khi cần'],
+        title: ['Find the Property ID and connect reporting', 'Tìm Property ID và kết nối báo cáo'],
+        links: ['gaProperty', 'gaAccess', 'gaData'],
         steps: [
-          ['If discovery is unavailable, copy the numeric Property ID from Admin → Property details and the Measurement ID from Admin → Data streams → your Web stream. Paste them into Advanced Analytics settings and save.', 'Nếu không dùng được tính năng tự tìm, sao chép Property ID dạng số tại Admin → Property details và Measurement ID tại Admin → Data streams → luồng Web. Dán vào Advanced Analytics settings và lưu.'],
+          ['In Google Analytics, select the property and open Admin → Property settings → Property details. Copy the numeric Property ID. The numeric Stream ID shown in Data streams identifies just the stream. The G- Measurement ID is for website tracking.', 'Trong Google Analytics, chọn property rồi mở Admin → Property settings → Property details. Sao chép Property ID dạng số. Stream ID dạng số trong Data streams chỉ xác định luồng. Measurement ID bắt đầu bằng G- dùng để theo dõi website.'],
+          ['Enable the Google Analytics Data API in the Cloud project for the shared OAuth client or Service Account. If you use OAuth discovery, also enable Google Analytics Admin API. Grant Viewer on the property in Property access management.', 'Bật Google Analytics Data API trong dự án Cloud của OAuth client hoặc Service Account. Nếu dùng OAuth để tìm property, bật thêm Google Analytics Admin API. Cấp quyền Viewer tại Property access management.'],
+          ['Configure one credential under Google Reporting Credentials. Enter the Property ID under Analytics Reporting or select a discovered property. Enable reporting, save, and choose Test Analytics connection.', 'Cấu hình một thông tin xác thực tại Google Reporting Credentials. Nhập Property ID trong Analytics Reporting hoặc chọn property tìm được. Bật báo cáo, lưu rồi chọn Test Analytics connection.'],
         ],
       },
     ],
-    sources: ['gaSetup', 'gaAdmin', 'gaData', 'gaAccess'],
+    sources: ['gaSetup', 'gaPageViews', 'gaAdmin', 'gaData', 'gaAccess'],
   },
   property: {
     title: ['GA4 Property ID', 'GA4 Property ID'],
@@ -197,20 +220,13 @@ export const guides = {
     title: ['GA4 Measurement ID', 'GA4 Measurement ID'],
     intro: ['The G- ID tells the Google tag where to send website visits. Refresh properties and select the Web data stream to fill it automatically. For manual setup, open Admin → Data streams → your Web data stream.', 'Mã bắt đầu bằng G- cho thẻ Google biết nơi gửi lượt truy cập. Bấm Refresh properties rồi chọn luồng dữ liệu Web để tự điền. Nếu nhập thủ công, mở Admin → Data streams → luồng dữ liệu Web.'],
     values: ['measurement'],
-    sources: ['gaSetup'],
+    sources: ['gaMeasurement'],
   },
   search: {
     title: ['Google Search Console', 'Google Search Console'],
     intro: ['A Domain property covers all protocols and subdomains of the entered domain and uses DNS verification. A URL-prefix property covers the exact protocol, host, and path prefix you enter.', 'Property Domain bao gồm mọi giao thức và tên miền phụ của miền đã nhập, dùng xác minh DNS. Property URL-prefix chỉ bao gồm giao thức, máy chủ và tiền tố đường dẫn đã nhập.'],
     requires: ['For reports, enable the Search Console API and use a Google identity that can view the property. If you are creating a Domain property, you also need permission to edit DNS or help from the domain owner.', 'Để đọc báo cáo, bật Search Console API và dùng tài khoản Google được cấp quyền xem tài sản. Nếu tạo tài sản loại Domain, bạn cần thêm quyền sửa DNS hoặc nhờ chủ tên miền xác minh.'],
-    parts: [...searchParts, {
-      title: ['Verify a URL-prefix property with an HTML tag', 'Xác minh tài sản URL-prefix bằng thẻ HTML'],
-      steps: [
-        ['In Search Console, choose HTML tag. Copy the value inside the content attribute of Google’s meta tag.', 'Trong Search Console, chọn HTML tag. Sao chép giá trị bên trong thuộc tính content của thẻ meta Google cung cấp.'],
-        ['Under Advanced Search Console settings, fill HTML verification URL prefix with the exact property prefix and HTML verification token with the copied value. Enable Publish HTML verification tag and save.', 'Trong Advanced Search Console settings, điền đúng tiền tố tài sản vào HTML verification URL prefix và giá trị đã sao chép vào HTML verification token. Bật Publish HTML verification tag rồi lưu.'],
-        ['Open the public website to make sure it is reachable. Return to Search Console and click Verify so Google checks the tag.', 'Mở website công khai để kiểm tra trang có thể truy cập. Quay lại Search Console và bấm Verify để Google kiểm tra thẻ.'],
-      ],
-    }],
+    parts: [domainProperty, prefixProperty, manualDns, searchReporting],
     sources: ['searchSetup', 'ownership', 'searchAccess', 'searchApi', 'verifyApi'],
   },
   searchUrl: {
@@ -222,25 +238,72 @@ export const guides = {
   ownership: {
     title: ['Domain ownership verification', 'Xác minh quyền sở hữu tên miền'],
     intro: ['Use your existing property if your Google account already has reporting access. For a new Domain property, Google verifies ownership after it finds the required DNS record. Keep existing verification records in place.', 'Dùng property hiện tại nếu tài khoản Google đã có quyền báo cáo. Với property Domain mới, Google xác minh quyền sở hữu sau khi tìm thấy bản ghi DNS cần thiết. Giữ lại các bản ghi xác minh hiện có.'],
-    parts: searchParts.slice(1),
+    parts: [domainProperty],
     sources: ['searchSetup', 'ownership', 'verifyApi'],
   },
+  propertyType: {
+    title: ['Search Console property type', 'Loại property Search Console'],
+    intro: ['In Google Search Console, open the property selector and choose Add property. Use Domain for all protocols and subdomains of example.com. Use URL prefix for an exact scope such as https://www.example.com/blog/. Select the same type here.', 'Trong Google Search Console, mở danh sách property rồi chọn Add property. Dùng Domain cho mọi giao thức và tên miền phụ của example.com. Dùng URL prefix cho phạm vi chính xác, ví dụ https://www.example.com/blog/. Chọn cùng loại tại đây.'],
+    sources: ['searchSetup', 'ownership'],
+  },
+  urlPrefix: {
+    title: ['URL Prefix and HTML verification', 'URL Prefix và xác minh bằng HTML'],
+    intro: ['Use the exact public URL shown by Google, for example https://www.example.com/blog/. Copy the HTML tag from Settings → Ownership verification → HTML tag.', 'Dùng đúng URL công khai của Google, ví dụ https://www.example.com/blog/. Sao chép thẻ HTML từ Settings → Ownership verification → HTML tag.'],
+    parts: [prefixProperty],
+    sources: ['searchSetup', 'ownership'],
+  },
+  dnsRecord: {
+    title: ['DNS verification record', 'Bản ghi DNS xác minh'],
+    intro: ['Copy Google’s Type, Name and Value from the Domain name provider verification screen. For example, select TXT, use @ only if Google says to use the property root, and paste google-site-verification= followed by the supplied value.', 'Sao chép Type, Name và Value trong phần xác minh Domain name provider của Google. Ví dụ chọn TXT, chỉ dùng @ khi Google yêu cầu miền gốc của property, rồi dán google-site-verification= cùng giá trị đã cấp.'],
+    parts: [manualDns],
+    sources: ['ownership', 'cfDns'],
+  },
   cloudflare: {
-    title: ['Cloudflare DNS verification', 'Xác minh DNS qua Cloudflare'],
-    intro: ['Google checks a public TXT record to confirm control of the domain. A Cloudflare API token lets the dashboard publish that record after you approve the preview.', 'Google kiểm tra bản ghi TXT trên DNS công khai để xác nhận quyền kiểm soát tên miền. API token Cloudflare cho phép bảng quản trị đăng bản ghi sau khi bạn duyệt bản xem trước.'],
-    requires: ['The domain must use an active Cloudflare DNS zone for dashboard publishing. You need permission to create a token with DNS access to that zone. For another DNS provider, add the TXT there and finish verification in Search Console.', 'Tên miền cần dùng vùng DNS Cloudflare đang hoạt động để bảng quản trị đăng bản ghi. Bạn cần quyền tạo token có quyền DNS trên vùng đó. Nếu dùng nhà cung cấp khác, thêm TXT tại đó rồi hoàn tất xác minh trong Search Console.'],
+    title: ['Cloudflare setup', 'Thiết lập Cloudflare'],
+    intro: ['One Cloudflare API token can manage DNS for Resend and Search Console. Scope it to the zones those integrations use.', 'Một API token Cloudflare có thể quản lý DNS cho Resend và Search Console. Giới hạn token vào những vùng hai tích hợp sử dụng.'],
+    parts: [
+      {
+        title: ['Prepare the authoritative DNS zone', 'Chuẩn bị vùng DNS có thẩm quyền'],
+        values: ['domain'],
+        links: ['cfDashboard', 'cfNameservers'],
+        steps: [
+          ['In Cloudflare, select your account and add your domain if it is missing. Review imported DNS records before switching nameservers.', 'Trong Cloudflare, chọn tài khoản và thêm tên miền nếu chưa có. Kiểm tra bản ghi DNS được nhập trước khi đổi máy chủ tên miền.'],
+          ['For a full Cloudflare setup, assign the nameservers shown by Cloudflare at the domain registrar. Wait until the zone is active and verify the public nameservers match.', 'Nếu dùng Cloudflare toàn phần, đặt máy chủ tên miền Cloudflare cung cấp tại đơn vị đăng ký tên miền. Chờ vùng hoạt động và kiểm tra máy chủ tên miền công khai khớp.'],
+        ],
+      },
+      {
+        title: ['Create and test a scoped API token', 'Tạo và kiểm tra API token có giới hạn'],
+        links: ['cfTokens', 'cfPermissions'],
+        steps: [
+          ['Open My Profile → API Tokens. In the new Settings view, use User settings → API credentials → API tokens. Choose Create token → Edit zone DNS, grant Zone Read and DNS Edit (DNS Write), and limit Zone Resources to the required zones.', 'Mở My Profile → API Tokens. Trong giao diện Settings mới, vào User settings → API credentials → API tokens. Chọn Create token → Edit zone DNS, cấp Zone Read và DNS Edit (DNS Write), rồi giới hạn Zone Resources vào các vùng cần thiết.'],
+          ['Copy the token when Cloudflare displays it. In Admin → Integrations → Cloudflare, paste it into Cloudflare API token, save, and choose Test Cloudflare connection.', 'Sao chép token khi Cloudflare hiển thị. Trong Admin → Integrations → Cloudflare, dán vào Cloudflare API token, lưu rồi chọn Test Cloudflare connection.'],
+          ['Use List accessible zones in an integration’s zone selector to confirm which zones are accessible. The connection test checks token status, Zone Read and DNS Read. DNS Edit is checked when you approve and apply a change.', 'Dùng List accessible zones trong phần chọn vùng của tích hợp để kiểm tra quyền truy cập. Kiểm tra kết nối xác nhận token, Zone Read và DNS Read. Quyền DNS Edit được kiểm tra khi bạn xác nhận và áp dụng thay đổi.'],
+        ],
+      },
+      {
+        title: ['Fix connection and DNS problems', 'Xử lý lỗi kết nối và DNS'],
+        links: ['cfTtl'],
+        steps: [
+          ['For an invalid or expired token, create or rotate it in Cloudflare and choose Replace API token in Admin. If a zone is missing, check Zone Read, Zone Resources, account and zone activation.', 'Nếu token không hợp lệ hoặc đã hết hạn, tạo hoặc xoay token trong Cloudflare và chọn Replace API token trong Admin. Nếu thiếu vùng, kiểm tra Zone Read, Zone Resources, tài khoản và trạng thái kích hoạt vùng.'],
+          ['If publishing is denied, confirm DNS Edit for the selected zone. If the record is published but missing from public DNS, check nameservers and allow time for resolver caches to expire. Generate a new preview after changing the token or zone.', 'Nếu không đăng được, kiểm tra DNS Edit cho vùng đã chọn. Nếu đã đăng nhưng chưa có trong DNS công khai, kiểm tra máy chủ tên miền và chờ bộ nhớ đệm hết hạn. Tạo bản xem trước mới sau khi đổi token hoặc vùng.'],
+        ],
+      },
+      manualDns,
+    ],
+    sources: ['cfTokens', 'cfPermissions', 'cfRecords', 'cfDns', 'cfNameservers'],
+  },
+  resend: {
+    title: ['Resend setup', 'Thiết lập Resend'],
+    intro: ['Choose the domain that will send Insider email and use a sender address on that domain.', 'Chọn tên miền gửi thư Insider và dùng địa chỉ gửi thuộc tên miền đó.'],
     parts: [{
-      title: ['Use the DNS zone that serves your domain', 'Dùng vùng DNS đang phục vụ tên miền'],
-      links: ['cfDashboard'],
-      values: ['domain'],
+      title: ['Save and verify the email domain', 'Lưu và xác minh tên miền email'],
       steps: [
-        ['In Cloudflare, open My Profile → API Tokens, or User settings → API credentials → API tokens in the new Settings view. Select Create token → Edit zone DNS to grant DNS Write (also shown as DNS Edit) and add Zone Read so the dashboard can find the zone. Include only the zone serving your domain.', 'Trong Cloudflare, mở My Profile → API Tokens. Nếu giao diện có Settings mới, vào User settings → API credentials → API tokens. Chọn Create token → Edit zone DNS để có quyền DNS Write (cũng có thể hiện là DNS Edit), rồi thêm Zone Read để bảng quản trị tìm được vùng. Chỉ chọn vùng đang phục vụ tên miền của bạn.'],
-        ['Save the API token under Resend and Cloudflare, or use the existing deployment token. Zone ID is the identifier of the Cloudflare zone. It is optional if the dashboard can find the zone. Copy it from the zone’s Overview if needed.', 'Lưu API token trong Resend and Cloudflare hoặc dùng token đã cấu hình trên máy chủ. Zone ID là mã định danh vùng Cloudflare. Có thể bỏ trống nếu bảng quản trị tự tìm được vùng. Khi cần, lấy mã tại Overview của vùng.'],
-        ['Review the proposed record in the Integrations tab. Confirming the preview adds only the required TXT record or reuses an identical record. Keep existing DNS and verification records so live services and previous ownership checks keep working.', 'Kiểm tra bản ghi đề xuất trong tab Integrations. Xác nhận chỉ thêm bản ghi TXT cần thiết hoặc dùng lại bản ghi trùng khớp. Giữ các bản ghi DNS và xác minh hiện có để dịch vụ và quyền sở hữu đã xác minh tiếp tục hoạt động.'],
-        ['DNS resolvers may return older cached answers until their TTL expires. Wait, then click Retry verification. If a record conflicts, check the selected zone and record name before preparing a fresh preview.', 'Máy chủ phân giải DNS có thể trả về dữ liệu cũ cho tới khi hết TTL. Chờ rồi bấm Retry verification. Nếu bản ghi xung đột, kiểm tra vùng và tên bản ghi trước khi tạo bản xem trước mới.'],
+        ['Create a Full access API key in Resend. Save the key and sending domain in Admin → Integrations → Resend. Add a receiving domain only if you intend to receive email.', 'Tạo API key quyền Full access trong Resend. Lưu khóa và tên miền gửi tại Admin → Integrations → Resend. Chỉ thêm tên miền nhận nếu cần nhận thư.'],
+        ['Choose Validate, then Preview DNS changes. Review and confirm using the shared Cloudflare connection, or copy the records into your DNS provider and choose I added the records. Verify in Resend.', 'Chọn Validate rồi Preview DNS changes. Xem trước và xác nhận qua Cloudflare dùng chung, hoặc sao chép bản ghi sang nhà cung cấp DNS rồi chọn I added the records. Verify in Resend.'],
+        ['Once DNS has propagated, choose Check verification. Enable Resend after verification succeeds.', 'Khi DNS đã cập nhật, chọn Check verification. Bật Resend sau khi xác minh thành công.'],
       ],
     }],
-    sources: ['cfTokens', 'cfZone', 'cfRecords', 'cfDns', 'cfTtl', 'ownership'],
+    sources: ['resendDomains', 'resendKeys'],
   },
   service: {
     title: ['Service Account authentication', 'Xác thực bằng Service Account'],
@@ -251,7 +314,7 @@ export const guides = {
       steps: [
         ['In Google Cloud, open IAM & Admin → Service Accounts. Select or create the account, enable the reporting APIs in its project, and, if your organization allows keys, choose Keys → Add key → Create new key → JSON.', 'Trong Google Cloud, mở IAM & Admin → Service Accounts. Chọn hoặc tạo tài khoản, bật API báo cáo trong dự án và nếu tổ chức cho phép khóa, chọn Keys → Add key → Create new key → JSON.'],
         ['Add the service account email as a Viewer in GA4 Admin → Property access management. In Search Console, ask an owner to add it via Settings → Users and permissions.', 'Thêm email service account với vai trò Viewer tại GA4 Admin → Property access management. Trong Search Console, nhờ chủ sở hữu thêm email tại Settings → Users and permissions.'],
-        ['Choose Service Account under Connection method. In the advanced settings for each service, paste the JSON or its Base64 encoding, enter the Property ID or Site URL, and save. Test each reporting connection. Store the key securely.', 'Chọn Service Account tại Connection method. Trong cài đặt nâng cao của từng dịch vụ, dán JSON hoặc chuỗi Base64, nhập Property ID hoặc Site URL rồi lưu. Kiểm tra từng kết nối báo cáo và lưu giữ khóa an toàn.'],
+        ['Choose Service Account under Google Reporting Credentials. Upload the JSON file or paste its raw JSON or Base64 text, then save once. Use the displayed email to grant access. Add each reporting property and test it separately.', 'Chọn Service Account trong Google Reporting Credentials. Tải tệp JSON hoặc dán JSON hay Base64 rồi lưu một lần. Dùng email hiển thị để cấp quyền. Chọn property và kiểm tra báo cáo từng dịch vụ.'],
       ],
     }],
     sources: ['workspace', 'serviceKeys', 'keySafety', 'gaData', 'searchApi', 'gaAccess', 'searchAccess'],
@@ -280,7 +343,7 @@ export const oauthCopy = {
   externalClient: ['In Clients, click Create client → Web application. Name is your label for the client in Google Cloud. Under Authorized redirect URIs, click Add URI and paste the full callback below. Click Create.', 'Trong Clients, bấm Create client → Web application. Name là tên để bạn nhận ra client trong Google Cloud. Tại Authorized redirect URIs, bấm Add URI rồi dán toàn bộ URI bên dưới. Bấm Create.'],
   origins: ['Authorized JavaScript origins lists websites that call Google directly from JavaScript. Leave it blank for this server-side flow. Copy the Client ID and the full Client Secret or download the OAuth JSON when Google creates the client. Store the secret securely at that point, while Google still displays it in full.', 'Authorized JavaScript origins liệt kê địa chỉ website gọi Google trực tiếp từ JavaScript. Để trống cho luồng xử lý qua máy chủ. Sao chép Client ID và Client Secret đầy đủ hoặc tải JSON OAuth ngay khi Google tạo client. Lưu secret an toàn khi Google còn hiển thị đầy đủ.'],
   save: ['Save the credentials in this dashboard', 'Lưu thông tin OAuth trong bảng quản trị'],
-  saveBody: ['Under Connection method, choose Google account (OAuth). Paste the Client ID that identifies the app and the Client Secret that authenticates the server, both from the same Web application client. Click Save all Google settings. Leaving the secret blank keeps a saved secret. After changing credentials, connect again.', 'Ở Connection method, chọn Google account (OAuth). Dán Client ID để định danh ứng dụng và Client Secret để xác thực máy chủ. Cả hai phải thuộc cùng OAuth client loại Web application. Bấm Save all Google settings. Để trống secret để giữ giá trị đã lưu. Sau khi thay thông tin OAuth, hãy kết nối lại.'],
+  saveBody: ['Under Connection method, choose Google account (OAuth). Paste the Client ID that identifies the app and the Client Secret that authenticates the server, both from the same Web application client. Click Save reporting credentials. Leaving the secret blank keeps a saved secret. After changing credentials, connect again.', 'Ở Connection method, chọn Google account (OAuth). Dán Client ID để định danh ứng dụng và Client Secret để xác thực máy chủ. Cả hai phải thuộc cùng OAuth client loại Web application. Bấm Save reporting credentials. Để trống secret để giữ giá trị đã lưu. Sau khi thay thông tin OAuth, hãy kết nối lại.'],
   connect: ['Connect and discover your properties', 'Kết nối và tìm property'],
   connectBody: ['Click Connect Google account. Choose the account with access to GA4 or Search Console, review the permissions, then grant access. When the dashboard reopens, click Refresh properties and select the matching property or web stream.', 'Bấm Connect Google account. Chọn tài khoản có quyền truy cập GA4 hoặc Search Console, kiểm tra các quyền rồi cấp quyền. Khi bảng quản trị mở lại, bấm Refresh properties và chọn property hoặc luồng web phù hợp.'],
   connectPersonal: ['Use the same Google account that created the Personal application.', 'Dùng đúng tài khoản Google đã tạo ứng dụng Personal.'],

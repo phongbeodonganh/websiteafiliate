@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ComponentProps } from 'react';
+import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 import { Webhook } from 'svix';
 import { GET, POST } from '@/app/api/v1/cms/integrations/route';
+import { POST as googleSettings } from '@/app/api/v1/cms/integrations/google/route';
 import { GET as insights } from '@/app/api/v1/cms/insights/route';
 import { POST as resendWebhook } from '@/app/api/v1/webhooks/resend/route';
 import RootLayout from '@/app/layout';
@@ -11,7 +14,7 @@ import { connectToDatabase } from '@/lib/db/mongodb';
 import { SettingModel, SubscriberModel, UserModel } from '@/lib/db/models';
 import { sendEmailWithResend } from '@/lib/email/resend';
 import { migrateLegacyIntegrations } from '@/lib/integrations/migration';
-import { credential, IntegrationModel, readIntegration } from '@/lib/integrations/store';
+import { credential, IntegrationModel, readIntegration, saveIntegration } from '@/lib/integrations/store';
 import type { IntegrationKind } from '@/lib/integrations/fields';
 
 const google = vi.hoisted(() => ({
@@ -27,14 +30,11 @@ vi.mock('googleapis', () => ({
   },
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ host: 'example.test', 'x-nonce': 'test-nonce' }) }));
-vi.mock('next/script', () => ({
-  // Next injects afterInteractive scripts in the browser. Render their props here.
-  default: ({ strategy, ...props }: ComponentProps<'script'> & { strategy: string }) =>
-    <script {...props} data-strategy={strategy} />,
-}));
 
 const endpoint = 'http://localhost/api/v1/cms/integrations';
 const zone = '1'.repeat(32);
+const sendingZone = '2'.repeat(32);
+const rotationToken = 'mock-rotated-cloudflare';
 const webhookSecret = 'whsec_' + Buffer.from('mock-signing-secret-for-integration-test').toString('base64');
 const resendValues = {
   sendingDomain: 'example.test', receivingDomain: 'inbound.example.test',
@@ -43,7 +43,7 @@ const resendValues = {
 const resendCredentials = { apiKey: 'mock-resend-credential', cloudflareToken: 'mock-cloudflare-credential' };
 const accountKey = JSON.stringify({
   client_email: 'reader@example.test',
-  private_key: '-----BEGIN PRIVATE KEY-----\nmock-key\n-----END PRIVATE KEY-----\n',
+  private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }),
 });
 
 async function user(role: 'admin' | 'editor', claim = role) {
@@ -85,6 +85,7 @@ function providers() {
     failAddAt: 0,
     lookups: [] as string[],
     sends: [] as Array<{ body: unknown; auth: string | null }>,
+    denyCloudflare: false,
   };
   const fetcher = vi.fn(async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(input);
@@ -93,13 +94,22 @@ function providers() {
     const auth = new Headers(init.headers).get('authorization');
     const cf = (result: unknown) => Response.json({ success: true, result });
     if (url.host === 'api.cloudflare.com') {
-      if (auth !== 'Bearer ' + resendCredentials.cloudflareToken) return Response.json({}, { status: 403 });
+      if (state.denyCloudflare || ![resendCredentials.cloudflareToken, rotationToken].some((token) => auth === 'Bearer ' + token)) {
+        return Response.json({}, { status: 403 });
+      }
+      if (url.pathname.endsWith('/user/tokens/verify')) return cf({ status: 'active' });
       if (url.pathname === '/client/v4/zones') {
         const name = url.searchParams.get('name') ?? '';
         state.lookups.push(name);
-        return cf(name === 'example.test' ? [{ id: zone, name, status: 'active' }] : []);
+        return cf([
+          { id: zone, name: 'example.test', status: 'active' }, { id: sendingZone, name: 'send.other.test', status: 'active' },
+        ].filter((entry) => !name || entry.name === name));
       }
-      if (url.pathname === '/client/v4/zones/' + zone + '/dns_records') {
+      if (url.pathname === '/client/v4/zones/' + zone || url.pathname === '/client/v4/zones/' + sendingZone) {
+        return cf(url.pathname.endsWith(zone) ? { id: zone, name: 'example.test', status: 'active' }
+          : { id: sendingZone, name: 'send.other.test', status: 'active' });
+      }
+      if (url.pathname === '/client/v4/zones/' + zone + '/dns_records' || url.pathname === '/client/v4/zones/' + sendingZone + '/dns_records') {
         if (method === 'GET') return cf(state.dns.filter((row) => row.name === url.searchParams.get('name.exact')));
         state.attempts++;
         if (state.failAddAt === state.attempts) return Response.json({}, { status: 500 });
@@ -151,6 +161,9 @@ function providers() {
 }
 
 beforeEach(async () => {
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', '');
+  vi.stubEnv('CLOUDFLARE_ZONE_ID', '');
+  vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_JSON', '');
   vi.stubEnv('INTEGRATIONS_MASTER_KEY', '2a'.repeat(32));
   google.report.mockClear();
   google.search.mockClear();
@@ -184,7 +197,7 @@ describe('runtime integrations', () => {
     expect((await POST(request(editor, { kind: 'resend' }))).status).toBe(403);
     const admin = await user('admin');
     const result = await (await GET(request(admin))).json();
-    expect(result.data).toHaveLength(3);
+    expect(result.data).toHaveLength(4);
     expect(result.data.every(({ revision, enabled }: { revision: string; enabled: boolean }) => !revision && !enabled)).toBe(true);
     await expect(sendEmailWithResend({ to: 'hi@example.test', subject: 'Test', html: 'Test', text: 'Test' })).rejects.toThrow('not configured');
   });
@@ -330,13 +343,52 @@ describe('runtime integrations', () => {
     const tracking = await act(admin, 'analytics', analytics.integration.revision, 'enable');
     const rendered = await html();
     expect(rendered.split('</head>')[0]).toContain('<meta name="google-site-verification" content="fixture-verification"');
-    expect(rendered.match(/googletagmanager\.com\/gtag\/js\?id=G-ABCDEFG1/g)).toHaveLength(1);
+    expect(rendered.match(/data-measurement-id="G-ABCDEFG1"/g)).toHaveLength(1);
     expect(rendered).toContain('nonce="test-nonce"');
     await act(admin, 'search-console', enabled.integration.revision, 'disable');
     await act(admin, 'analytics', tracking.integration.revision, 'disable');
     const disabled = await html();
     expect(disabled).not.toContain('google-site-verification');
-    expect(disabled).not.toContain('googletagmanager.com/gtag');
+    expect(disabled).not.toContain('data-measurement-id');
+  });
+
+  it('queues one GA4 page view on initial load and each public route change, honoring privacy signals', () => {
+    const script = readFileSync('public/google-analytics.js', 'utf8');
+    const browser = (privacy = {}) => {
+      const navigator = { globalPrivacyControl: false, doNotTrack: '0', ...privacy };
+      const window = {
+        location: new URL('https://example.test/?email=fixture@example.test#private-fragment'),
+        siteAnalyticsPageView: () => {},
+      };
+      Object.defineProperty(window, 'siteAnalyticsPageView', { value: undefined, writable: true });
+      const append = vi.fn();
+      const document = {
+        currentScript: { dataset: { measurementId: 'G-ABCDEFG1' }, nonce: 'test-nonce' },
+        scripts: [], head: { append }, createElement: () => ({}),
+      };
+      const context = { window, document, navigator };
+      runInNewContext(script, context);
+      const events = () => ((window as typeof window & { dataLayer?: ArrayLike<unknown>[] }).dataLayer ?? [])
+        .map((entry) => Array.from(entry)).filter(([command, event]) => command === 'event' && event === 'page_view');
+      return { context, append, events, window, navigator };
+    };
+    const { window, append, context, events, navigator } = browser();
+    window.siteAnalyticsPageView();
+    runInNewContext(script, context);
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(events()).toEqual([['event', 'page_view', { page_location: 'https://example.test/', page_referrer: '', page_title: '/', send_to: 'G-ABCDEFG1' }]]);
+    window.location.pathname = '/latest';
+    window.siteAnalyticsPageView();
+    window.siteAnalyticsPageView();
+    window.location.pathname = '/admin';
+    window.siteAnalyticsPageView();
+    navigator.globalPrivacyControl = true;
+    window.location.pathname = '/about';
+    window.siteAnalyticsPageView();
+    expect(events().map(([, , params]) => params)).toMatchObject([{ page_title: '/' }, { page_title: '/latest' }]);
+    const optedOut = browser({ doNotTrack: '1' });
+    expect(optedOut.append).not.toHaveBeenCalled();
+    expect(optedOut.events()).toEqual([]);
   });
 
   it('adds the Google TXT record alongside unrelated records only after confirmation', async () => {
@@ -355,6 +407,88 @@ describe('runtime integrations', () => {
     expect(mock.dns).toHaveLength(2);
     expect(mock.dns[1].content).toContain('google-site-verification=fixture');
     await act(admin, 'search-console', integration.revision, 'enable');
+  });
+
+  it('reuses shared Cloudflare across different zones and invalidates an approval after rotation', async () => {
+    const admin = await user('admin');
+    const mock = providers();
+    const { integration: cloudflare } = await act(admin, 'cloudflare', null, 'save', {
+      credentials: { apiToken: resendCredentials.cloudflareToken },
+    });
+    await act(admin, 'cloudflare', cloudflare.revision, 'validate');
+    const { integration: resend } = await act(admin, 'resend', null, 'save', {
+      config: { sendingDomain: 'send.other.test', from: 'Insider <hi@send.other.test>' }, credentials: { apiKey: resendCredentials.apiKey },
+    });
+    await act(admin, 'resend', resend.revision, 'validate');
+    const planned = await act(admin, 'resend', resend.revision, 'preview');
+    expect(planned.preview.changes.every(({ zoneId }: { zoneId: string }) => zoneId === sendingZone)).toBe(true);
+    const googleAction = async (body: object, status = 200) => {
+      const response = await googleSettings(request(admin, body));
+      const json = await response.json();
+      expect(response.status, JSON.stringify(json)).toBe(status);
+      return json.data;
+    };
+    const { settings: { search } } = await googleAction({
+      action: 'save-service', service: 'search-console', revision: null, verificationEnabled: true,
+      config: { propertyType: 'domain', property: 'example.test', method: 'dns', dnsType: 'CNAME',
+        dnsName: 'proof', token: 'gv-fixture.dv.googlehosted.com' },
+    });
+    const verification = { revision: search.revision };
+    const { dnsPreview } = await googleAction({ action: 'preview-record', ...verification });
+    expect(dnsPreview.changes[0]).toMatchObject({ zoneId: zone, type: 'CNAME', action: 'add' });
+    expect(mock.writes).toBe(0);
+    await googleAction({ action: 'apply-record', ...verification }, 400);
+    const rotated = await act(admin, 'cloudflare', cloudflare.revision, 'save', { credentials: { apiToken: rotationToken } });
+    expect(rotated.integration.connected).toBe(false);
+    await googleAction({ action: 'apply-record', ...verification, approval: dnsPreview.approval }, 409);
+    await act(admin, 'resend', resend.revision, 'provision', { approval: planned.preview.approval }, 409);
+    expect(mock.writes).toBe(0);
+    const fresh = await googleAction({ action: 'preview-record', ...verification });
+    await googleAction({ action: 'apply-record', ...verification, approval: fresh.dnsPreview.approval });
+    const repeated = await googleAction({ action: 'preview-record', ...verification });
+    expect(repeated.dnsPreview.changes[0].action).toBe('keep');
+    await googleAction({ action: 'apply-record', ...verification, approval: repeated.dnsPreview.approval });
+    expect(mock.writes).toBe(1);
+    mock.denyCloudflare = true;
+    await act(admin, 'cloudflare', rotated.integration.revision, 'validate', {}, 400);
+    const views = (await (await GET(request(admin))).json()).data;
+    const view = views.find(({ kind }: { kind: string }) => kind === 'cloudflare');
+    expect(view.lastError).toContain('Zone Read and DNS Edit');
+    expect(JSON.stringify(views)).not.toContain(rotationToken);
+    expect((await readIntegration('cloudflare', true))?.credentials?.apiToken).toMatch(/^v1\./);
+  });
+
+  it('keeps different legacy tokens until explicit selection and consolidates identical tokens', async () => {
+    const admin = await user('admin');
+    providers();
+    await saveIntegration('resend', null, {}, { cloudflareToken: resendCredentials.cloudflareToken });
+    const search = await saveIntegration('search-console', null, {}, { cloudflareToken: rotationToken });
+    const status = async () => (await (await GET(request(admin))).json()).data.find(({ kind }: { kind: string }) => kind === 'cloudflare');
+    expect(await status()).toMatchObject({ configured: false, conflict: ['resend', 'search-console'] });
+    expect(await readIntegration('cloudflare')).toBeNull();
+    expect(credential((await readIntegration('search-console', true))!, 'cloudflareToken')).toBe(rotationToken);
+    await saveIntegration('search-console', search!.revision, {}, { cloudflareToken: resendCredentials.cloudflareToken });
+    const consolidated = await status();
+    expect(consolidated).toMatchObject({ configured: true, connected: false, conflict: [] });
+    expect(credential((await readIntegration('cloudflare', true))!, 'apiToken')).toBe(resendCredentials.cloudflareToken);
+    await act(admin, 'cloudflare', consolidated.revision, 'validate');
+    expect((await readIntegration('resend', true))?.credentials?.cloudflareToken).toBeUndefined();
+    expect((await readIntegration('search-console', true))?.credentials?.cloudflareToken).toBeUndefined();
+  });
+
+  it('prepares Resend records for manual DNS without the shared Cloudflare token', async () => {
+    const admin = await user('admin');
+    const mock = providers();
+    const { integration } = await act(admin, 'resend', null, 'save', {
+      config: { ...resendValues, webhookOrigin: '', dnsMode: 'manual' }, credentials: { apiKey: resendCredentials.apiKey },
+    });
+    await act(admin, 'resend', integration.revision, 'validate');
+    const { preview } = await act(admin, 'resend', integration.revision, 'preview');
+    expect(preview.manual).toBe(true);
+    expect(preview.changes.length).toBeGreaterThan(0);
+    await act(admin, 'resend', integration.revision, 'provision', { approval: preview.approval });
+    expect(mock.lookups).toEqual([]);
+    expect(mock.writes).toBe(0);
   });
 
   it('keys Google reporting caches to configuration revisions and reports with GA4 independently', async () => {

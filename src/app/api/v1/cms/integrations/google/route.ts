@@ -5,6 +5,8 @@ import { googleCallbackPath, googleSwitches, readGoogleConfiguration, type Googl
 import { disconnectGoogle, flowCookie, flowTtlSeconds, startGoogleOAuth, testGoogleAccount } from '@/lib/google/oauth';
 import { googleSettingsView, refreshAnalytics, refreshSearch, saveGoogleAccount, saveGoogleService, testGoogleReporting } from '@/lib/google/settings';
 import { advanceGoogleVerification, authorizeVerificationStep, previewGoogleVerification } from '@/lib/google/verification';
+import { basicVerificationAction, checkTrackingTag } from '@/lib/google/public-verification';
+import { consumeRequest } from '@/lib/rateLimit';
 
 function response(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
@@ -32,6 +34,10 @@ export async function POST(req: Request) {
     const admin = await requireIntegrationAdmin(req);
     const body = await req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body || typeof body.action !== 'string') throw new IntegrationError('Invalid Google action.');
+    if (['check-tracking', 'check-record', 'preview-record', 'apply-record', 'preview-verification', 'advance-verification'].includes(body.action)
+      && !consumeRequest('google-verification:' + admin.userId, 20, 60_000).allowed) {
+      throw new IntegrationError('Too many verification requests. Try again in a minute.', 429);
+    }
     const config = await readGoogleConfiguration();
     let details = {};
     if (body.action === 'connect') {
@@ -77,7 +83,7 @@ export async function POST(req: Request) {
       if (body.action === 'discover') {
         if (config.method !== 'oauth' || !serviceName(body.service)) throw new IntegrationError('Connect a personal Google account to discover properties.');
         const selected = typeof body.selected === 'string' ? body.selected : undefined;
-        details = body.service === 'analytics' ? await refreshAnalytics(config, selected, body.confirmTracking === true) : await refreshSearch(config, selected);
+        details = body.service === 'analytics' ? await refreshAnalytics(config, selected) : await refreshSearch(config, selected);
       } else if (body.service === 'account') {
         if (config.method !== 'oauth') throw new IntegrationError('Select a Google service to test Service Account reporting.');
         await testGoogleAccount(config.account);
@@ -86,6 +92,13 @@ export async function POST(req: Request) {
         if (!serviceName(body.service)) throw new IntegrationError('Choose a Google service.');
         details = await testGoogleReporting(config, body.service);
       }
+    } else if (body.action === 'check-tracking') {
+      const record = config.records.analytics;
+      if (!googleSwitches(record).trackingEnabled) throw new IntegrationError('Enable website tracking before checking the tag.');
+      details = await checkTrackingTag(config.site, record.config.measurementId);
+    } else if (body.action === 'check-record' || body.action === 'preview-record' || body.action === 'apply-record') {
+      if (typeof body.revision !== 'string') throw new IntegrationError('Save the ownership verification configuration first.');
+      details = await basicVerificationAction(body.revision, body.action, typeof body.approval === 'string' ? body.approval : '');
     } else if (body.action === 'preview-verification') {
       if (body.token !== undefined && (typeof body.token !== 'string' || body.token.length > 560)) throw new IntegrationError('Enter the TXT record from Google Search Console.');
       details = await previewGoogleVerification(config, body.token);

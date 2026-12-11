@@ -54,12 +54,13 @@ export async function readGoogleConfiguration(privateFields = true) {
     privateFields ? readIntegration('google-account', true) : null,
   ]);
   const site = trustedGoogleSite(settings?.canonicalUrl?.trim() || process.env.NEXT_PUBLIC_SITE_URL);
-  const method = account?.config.method === 'oauth' || account?.config.method === 'service-account'
+  const sharedKey = account?.credentials?.serviceAccount;
+  const method: 'oauth' | 'service-account' = account?.config.method === 'oauth' || account?.config.method === 'service-account'
     ? account.config.method
-    : [analytics, search].some((row) => row && hasServiceAccount(row)) || Boolean(legacyKey()) ? 'service-account' : 'oauth';
+    : Boolean(sharedKey || legacyKey()) || [analytics, search].some((row) => row && hasServiceAccount(row)) ? 'service-account' : 'oauth';
   const records = {
-    analytics: analytics ?? legacyRecord('analytics', site, settings?.googleAnalyticsId ?? ''),
-    'search-console': search ?? legacyRecord('search-console', site, settings?.googleSiteVerification ?? ''),
+    analytics: { ...(analytics ?? legacyRecord('analytics', site, settings?.googleAnalyticsId ?? '')), sharedServiceAccount: sharedKey },
+    'search-console': { ...(search ?? legacyRecord('search-console', site, settings?.googleSiteVerification ?? '')), sharedServiceAccount: sharedKey },
   };
   return { site, siteName: settings?.site_title?.trim() ?? '', deployment: googleDeployment(site), records, account, method };
 }
@@ -69,11 +70,13 @@ function legacyKey() {
 }
 
 export function hasServiceAccount(record: IntegrationRecord) {
-  return Boolean(record.credentials?.serviceAccount || (!record.ignoreLegacyKey && legacyKey()));
+  return Boolean(record.credentials?.serviceAccount || record.sharedServiceAccount || (!record.ignoreLegacyKey && legacyKey()));
 }
 
 export function serviceAccountKey(record: IntegrationRecord) {
-  return credential(record, 'serviceAccount') || (record.ignoreLegacyKey ? '' : legacyKey());
+  return credential(record, 'serviceAccount')
+    || (record.sharedServiceAccount ? credential({ _id: 'google-account', credentials: { serviceAccount: record.sharedServiceAccount } }, 'serviceAccount') : '')
+    || (record.ignoreLegacyKey ? '' : legacyKey());
 }
 
 export function googleSwitches(record: IntegrationRecord) {

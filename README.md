@@ -14,14 +14,14 @@ after validation. The browser checks leave form edits unsaved.
 
 ### Google OAuth callback
 
-Open **Admin → Integrations → Google Insights → Google OAuth credentials** to copy the callback for the running deployment. Add the copied value under **Authorized redirect URIs** in Google Auth Platform → Clients.
+Open **Admin → Integrations → Google Reporting Credentials (Advanced) → Reporting credentials → Google OAuth credentials** to copy the callback for the running deployment. Add the copied value under **Authorized redirect URIs** in Google Auth Platform → Clients.
 
 - **Local development.** `npm run dev:local` sets the application origin to `http://localhost:3000`. For `npm run dev`, set `APP_BASE_URL=http://localhost:3000` in `.env.local` or use the exact loopback hostname and port you open in the browser. The standard local callback is `http://localhost:3000/api/v1/integrations/google/callback`.
 - **Production.** Set `APP_BASE_URL` in your hosting environment to the HTTPS origin where you open the dashboard. The callback is that origin followed by `/api/v1/integrations/google/callback`. Existing deployments without `APP_BASE_URL` use the validated canonical site's origin.
 
 Keep the public website address in **Settings → SEO and Structured Data → Canonical Domain URL**. The Google guides use it for Analytics and Search Console property matching independently of the OAuth callback.
 
-See the [Google Insights setup guide (Tiếng Việt)](docs/integrations/SETUP.md) for OAuth, GA4, Search Console, and Cloudflare DNS verification.
+See the [integration setup guide (Tiếng Việt)](docs/integrations/SETUP.md) for GA4 tracking, Search Console ownership verification, optional Google reporting, shared Cloudflare DNS, and Resend.
 
 First, run the development server: 
 

@@ -3,10 +3,11 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { google } from 'googleapis';
-import { applyDnsPreview, dnsPreviewHash, previewDns, resolveZone, type DnsChange } from '@/lib/integrations/dns';
+import { dnsPreviewHash, previewDns, type DnsChange } from '@/lib/integrations/dns';
+import { cloudflareAccess, cloudflareZone, writeCloudflarePreview } from '@/lib/integrations/cloudflare';
 import { isVerificationToken } from '@/lib/integrations/fields';
 import type { UpdateIntegration } from '@/lib/integrations/resend-actions';
-import { credential, IntegrationError, readIntegration, withIntegrationOperation, type GoogleVerification, type IntegrationRecord } from '@/lib/integrations/store';
+import { IntegrationError, withIntegrationOperation, type GoogleVerification, type IntegrationRecord } from '@/lib/integrations/store';
 import { googleDomain } from './config';
 import { canReadSearch, discoverSearch } from './discovery';
 import { googleOAuthClient } from './oauth';
@@ -25,27 +26,10 @@ function tokenContent(value: string) {
 }
 
 async function cloudflare(record: IntegrationRecord, domain: string) {
-  const resend = await readIntegration('resend', true);
-  const saved = credential(record, 'cloudflareToken');
-  const shared = resend && credential(resend, 'cloudflareToken');
-  const token = saved || shared || process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!token) throw new IntegrationError('Save a Cloudflare API token in Resend and Cloudflare. Give it Zone Read and DNS Edit for this domain.');
-  const sharedZone = shared ? resend?.config.zoneId : process.env.CLOUDFLARE_ZONE_ID?.trim();
-  let zone;
-  try {
-    zone = await resolveZone(token, domain, saved ? record.config.zoneId : sharedZone);
-  } catch (error) {
-    if (saved || !sharedZone || !(error instanceof IntegrationError)
-      || !error.message.includes('must identify an active zone covering')) throw error;
-    zone = await resolveZone(token, domain);
-  }
-  if (zone.name_servers?.length) {
-    const delegated = await resolver.resolveNs(zone.name).catch(() => []);
-    if (!delegated.some((server) => zone.name_servers?.some((assigned) => assigned.toLowerCase() === server.replace(/\.$/, '').toLowerCase()))) {
-      throw new IntegrationError('Public DNS does not point to the selected Cloudflare zone yet. Check the domain’s nameservers and retry.');
-    }
-  }
-  return { token, zone };
+  const access = await cloudflareAccess(record);
+  if (!access) throw new IntegrationError('Configure Cloudflare first.');
+  const zone = await cloudflareZone(access, domain, record.config.zoneId);
+  return { ...access, zone };
 }
 
 async function txtVisible(domain: string, token: string) {
@@ -82,7 +66,7 @@ export async function previewGoogleVerification(config: GoogleConfiguration, man
   if (!domain) throw new IntegrationError('Set a valid canonical domain in Website Configuration.');
   const mode = manualToken === undefined ? 'automatic' : 'manual';
   const existing = await existingProperty(config, domain);
-  let record = config.records['search-console'];
+  let record: IntegrationRecord = config.records['search-console'];
   if (existing) {
     await testGoogleReporting(config, 'search-console', existing);
     if (existing !== (record.config.reportingProperty || record.config.property)) {
@@ -108,12 +92,12 @@ export async function previewGoogleVerification(config: GoogleConfiguration, man
     }
     const content = manualToken !== undefined ? tokenContent(manualToken)
       : sameAttempt && ['preview', 'approved'].includes(previous.stage) ? previous.token : await automaticToken(config, domain);
-    const { token, zone } = await cloudflare(locked, domain);
+    const { token, zone, version } = await cloudflare(locked, domain);
     const [change] = await previewDns(token, [{ zone, records: [{ name: domain, type: 'TXT', content }] }]);
     const progress: GoogleVerification = {
-      id: randomUUID(), subject, domain, token: content, mode, stage: 'preview', zoneId: zone.id, dnsAction: change.action,
+      id: randomUUID(), subject, domain, token: content, mode, stage: 'preview', zoneId: zone.id, dnsAction: change.action, cloudflareVersion: version,
     };
-    const approval = dnsPreviewHash(locked, [change]);
+    const approval = dnsPreviewHash(locked, [change], version);
     await update({ googleVerification: progress, previewHash: approval });
     return { preview: { change, approval }, message: 'Review the proposed Cloudflare TXT record.' };
   });
@@ -149,6 +133,7 @@ async function finishVerification(config: GoogleConfiguration, record: Integrati
         throw new IntegrationError('Google could not verify the TXT record yet. Wait for DNS to propagate, then retry.');
       }
       progress.stage = 'verified';
+      progress.ownershipVerified = true;
       await update({ googleVerification: progress });
     }
     const auth = await googleOAuthClient(config.account, 'search-console');
@@ -197,15 +182,16 @@ export async function advanceGoogleVerification(config: GoogleConfiguration, id:
       const existing = await existingProperty(config, domain);
       if (existing) return saveVerifiedProperty(config, locked, update, progress, existing);
       const change = dnsChange(progress);
-      const expected = dnsPreviewHash(locked, [change]);
+      const expected = dnsPreviewHash(locked, [change], progress.cloudflareVersion);
       if (locked.previewHash !== expected || (progress.stage === 'preview' && approval !== expected)) {
         throw new IntegrationError('Review and confirm the current TXT record before writing to Cloudflare.', 409);
       }
-      const { token, zone } = await cloudflare(locked, domain);
-      if (zone.id !== change.zoneId) throw new IntegrationError('The Cloudflare zone changed. Prepare a fresh TXT record.', 409);
+      const access = await cloudflare(locked, domain);
+      const { zone, version } = access;
+      if (zone.id !== change.zoneId || version !== progress.cloudflareVersion) throw new IntegrationError('The Cloudflare connection changed. Prepare a fresh TXT record.', 409);
       if (change.action === 'conflict') throw new IntegrationError('Resolve the conflicting DNS record in Cloudflare, then prepare a new preview.');
       await update({ googleVerification: { ...progress, stage: 'approved' } });
-      await applyDnsPreview(token, locked, [change], expected, true);
+      await writeCloudflarePreview(access, locked, [change], expected, { rememberExisting: true });
       progress.stage = 'dns-saved';
       await update({ googleVerification: progress, previewHash: '' });
     }

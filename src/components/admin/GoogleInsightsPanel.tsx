@@ -6,6 +6,9 @@ import { cmsFetch } from '@/lib/cms-fetch';
 import type { GoogleService } from '@/lib/google/config';
 import type { AnalyticsStream, SearchProperty } from '@/lib/google/discovery';
 import type { googleSettingsView } from '@/lib/google/settings';
+import { searchDnsRecord } from '@/lib/integrations/fields';
+import { CloudflareDependency, ZoneChoice, type CloudflareView } from './CloudflareDependency';
+import { DnsRecords, type DnsPreviewData } from './IntegrationDnsRecords';
 import { CanonicalSettingsLink, GoogleCopyButton, GoogleHelpButton, type GoogleGuideValues } from './GoogleSetupHelp';
 import { resources, type GuideId } from './google-setup-content';
 import { callbackHelp, googleIssue, issues, type Issue } from './google-setup-troubleshooting';
@@ -21,6 +24,7 @@ type Result = {
   properties?: SearchProperty[];
   currentPermission?: string;
   consent?: 'verify' | 'register';
+  dnsPreview?: DnsPreviewData;
 };
 
 const endpoint = '/api/v1/cms/integrations/google';
@@ -59,17 +63,164 @@ function Toggle({ name, label, checked }: { name: string; label: string; checked
   </label>;
 }
 
-function Section({ title, icon, children, help }: { title: string; icon: ReactNode; children: ReactNode; help: ReactNode }) {
+function ServiceAccountField({ name, stored, help }: { name: string; stored?: boolean; help: ReactNode }) {
+  const [value, setValue] = useState('');
+  const [message, setMessage] = useState('');
+  const id = useId();
+  return <div className="space-y-2">
+    <div className={styles.fieldLabel}><label htmlFor={id}>Service Account JSON or Base64</label>{help}</div>
+    <input id={id} name={name} className={input} type="password" autoComplete="new-password" spellCheck={false}
+      value={value} placeholder={stored ? 'Credential saved' : undefined} onChange={(event) => setValue(event.target.value)} />
+    <label className={`${styles.muted} block text-sm`}>Upload JSON key
+      <input type="file" accept=".json,application/json" className="mt-1 block w-full text-xs" onChange={async (event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        if (file.size > 24_000) { setMessage('Choose a JSON key smaller than 24 KB.'); return; }
+        try { setValue((await file.text()).replace(/[\r\n]/g, '')); setMessage('Ready to save.'); }
+        catch { setMessage('Could not read that file.'); }
+      }} />
+    </label>
+    {message && <p role="status" className={`${styles.muted} text-sm`}>{message}</p>}
+  </div>;
+}
+
+function Section({ title, icon, children, help, setup }: { title: string; icon: ReactNode; children: ReactNode; help: ReactNode; setup?: ReactNode }) {
   const id = useId();
   return <section aria-labelledby={id} className={styles.formRow}>
-    <div className="flex items-center gap-1 self-start">
+    <div className="flex flex-wrap items-center gap-1 self-start">
       <h4 id={id} className="flex items-center gap-2 text-sm"><span className={`${styles.accent} shrink-0`} aria-hidden>{icon}</span>{title}</h4>{help}
+      {setup}
     </div>
     <div className="min-w-0 space-y-2">{children}</div>
   </section>;
 }
 
-export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'success' | 'error', message: string) => void }) {
+function SearchOwnership({ search, canonical, cloudflare, send, perform, help, onToast }: {
+  search: Settings['search'];
+  canonical: string;
+  cloudflare?: CloudflareView;
+  send: (body: object) => Promise<Result>;
+  perform: (task: () => Promise<void>) => void;
+  help: (guide: GuideId) => ReactNode;
+  onToast: (type: 'success' | 'error', message: string) => void;
+}) {
+  const saved = search.config;
+  const [type, setType] = useState(saved.propertyType || 'domain');
+  const [method, setMethod] = useState(saved.method || (type === 'domain' ? 'dns' : 'meta'));
+  const [recordType, setRecordType] = useState(saved.dnsType || 'TXT');
+  const [dirty, setDirty] = useState(false);
+  const [preview, setPreview] = useState<DnsPreviewData>();
+  const [message, setMessage] = useState('');
+  const propertyTypeId = useId();
+  const recordTypeId = useId();
+  const dns = method === 'dns';
+  const configured = search.verificationEnabled && !!saved.token;
+  const record = configured ? searchDnsRecord(saved) : null;
+  const status = search.ownershipVerified ? 'Ownership verified by Google.'
+    : !configured ? 'Ownership verification is not configured.'
+    : search.verificationCheck?.status === 'detected' ? 'Verification record detected. Finish verification in Google Search Console.'
+      : search.verificationCheck?.status === 'awaiting' ? 'Awaiting verification. Check the record and finish in Google Search Console.'
+        : search.verificationCheck?.status === 'error' ? 'Verification check failed. Check the URL or DNS configuration and retry.'
+          : 'Verification configuration saved.';
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const value = (name: string) => String(fields.get(name) ?? '').trim();
+    void perform(async () => {
+      await send({ action: 'save-service', service: 'search-console', revision: search.revision, verificationEnabled: true,
+        config: { propertyType: type, method, property: value('property'), token: value('token'),
+          dnsName: value('dnsName'), dnsType: dns ? recordType : '', zoneId: value('zoneId') } });
+      setDirty(false);
+      setMessage('');
+      onToast('success', 'Ownership verification settings saved.');
+    });
+  }
+
+  function run(action: 'check-record' | 'preview-record' | 'apply-record') {
+    void perform(async () => {
+      setMessage('');
+      try {
+        const result = await send({ action, revision: search.revision, approval: preview?.approval });
+        setMessage(result.message ?? '');
+        setPreview(result.dnsPreview);
+      } catch (error) {
+        if (action === 'apply-record') setPreview(undefined);
+        if (action === 'check-record') setMessage('Verification check failed. Review the error above and try again.');
+        throw error;
+      }
+    });
+  }
+
+  return <form className="space-y-3" onSubmit={save} onChange={() => { setDirty(true); setPreview(undefined); setMessage(''); }}>
+    <div className={styles.fieldGrid}>
+      <div className="space-y-1 text-sm">
+        <div className={styles.fieldLabel}><label htmlFor={propertyTypeId}>Property type</label>{help('propertyType')}</div>
+        <select id={propertyTypeId} className={input} value={type} onChange={(event) => {
+          setType(event.target.value);
+          setMethod(event.target.value === 'domain' ? 'dns' : 'meta');
+        }}>
+          <option value="domain">Domain Property</option><option value="url-prefix">URL Prefix Property</option>
+        </select>
+      </div>
+      <Field key={type} name="property" label={type === 'domain' ? 'Domain name' : 'Exact URL prefix'}
+        value={saved.propertyType === type ? saved.property : type === 'domain' ? search.domain : canonical}
+        placeholder={type === 'domain' ? 'example.com' : 'https://www.example.com/'} help={help(type === 'domain' ? 'ownership' : 'urlPrefix')} />
+      {type === 'url-prefix' && <label className="block space-y-1 text-sm">
+        <span>Verification method</span>
+        <select className={input} value={method} onChange={(event) => setMethod(event.target.value)}>
+          <option value="meta">HTML meta tag (recommended)</option><option value="dns">DNS record</option>
+        </select>
+      </label>}
+    </div>
+    {dns ? <>
+      <div className={styles.fieldGrid}>
+        <div className="space-y-1 text-sm">
+          <div className={styles.fieldLabel}><label htmlFor={recordTypeId}>DNS record type</label>{help('dnsRecord')}</div>
+          <select id={recordTypeId} className={input} value={recordType} onChange={(event) => setRecordType(event.target.value)}>
+            <option value="TXT">TXT</option><option value="CNAME">CNAME</option>
+          </select>
+        </div>
+        <Field name="dnsName" label="DNS record name" placeholder="@" value={saved.dnsName || '@'} help={help('dnsRecord')} />
+        <Field key={recordType} name="token" label="DNS record value" placeholder={recordType === 'TXT' ? 'google-site-verification=…' : 'gv-….dv.googlehosted.com'}
+          value={saved.method === 'dns' && recordType === (saved.dnsType || 'TXT') ? recordType === 'TXT' && saved.token
+            ? 'google-site-verification=' + saved.token : saved.token : ''} help={help('dnsRecord')} />
+        {(cloudflare?.configured || saved.zoneId) && <ZoneChoice name="zoneId" label="Cloudflare zone" value={saved.zoneId} />}
+      </div>
+      <CloudflareDependency cloudflare={cloudflare} />
+    </> : <Field name="token" label="HTML verification tag or token" value={saved.method === 'meta' ? saved.token : ''} help={help('urlPrefix')} />}
+    <p className={styles.muted + ' text-sm'} role="status">{message || status}</p>
+    <div className="flex flex-wrap gap-2">
+      <button type="submit" className={primary}>Save ownership verification</button>
+      <button type="button" className={button} disabled={!configured || dirty} onClick={() => run('check-record')}>Check verification record</button>
+      {configured && saved.method === 'meta' && <button type="button" className={button} disabled={dirty} onClick={() => {
+        if (!window.confirm('Stop publishing the HTML verification tag? Google may ask you to verify ownership again.')) return;
+        void perform(async () => {
+          await send({ action: 'save-service', service: 'search-console', revision: search.revision, config: {}, verificationEnabled: false });
+          onToast('success', 'HTML verification tag unpublished.');
+        });
+      }}>Unpublish HTML tag</button>}
+      {dns && cloudflare?.configured && <button type="button" className={button} disabled={!record || dirty} onClick={() => run('preview-record')}>Preview Cloudflare change</button>}
+      <a className={button + ' ' + link} href="https://search.google.com/search-console/" target="_blank" rel="noreferrer">Open Google Search Console</a>
+    </div>
+    {record && !dirty && <details className={styles.disclosure} open={!cloudflare?.configured || undefined}>
+      <summary>Add the DNS record manually {help('dnsRecord')}</summary>
+      <DnsRecords records={[record]} />
+    </details>}
+    {preview && <div className={styles.notice + ' space-y-2'}>
+      <h5 className="text-sm font-semibold">Cloudflare DNS change preview</h5>
+      <DnsRecords records={preview.changes} showAction />
+      {preview.changes.some(({ action }) => action === 'conflict')
+        ? <p className={styles.error + ' text-sm'}>An existing DNS record conflicts. Review the zone and record name, then preview again.</p>
+        : <button type="button" className={primary} onClick={() => run('apply-record')}>Confirm DNS change</button>}
+    </div>}
+  </form>;
+}
+
+export default function GoogleInsightsPanel({ onToast, cloudflare }: {
+  onToast: (type: 'success' | 'error', message: string) => void; cloudflare?: CloudflareView;
+}) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [notice, setNotice] = useState<{ text: string; error?: boolean; issue?: Issue }>();
   const [busy, setBusy] = useState(false);
@@ -77,7 +228,9 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
   const [properties, setProperties] = useState<SearchProperty[]>([]);
   const [permission, setPermission] = useState<string>();
   const [analyticsResult, setAnalyticsResult] = useState('');
+  const [trackingResult, setTrackingResult] = useState('');
   const [searchResult, setSearchResult] = useState('');
+  const [methodDraft, setMethodDraft] = useState<Settings['account']['method']>();
   const [consent, setConsent] = useState<'verify' | 'register'>();
   const credentials = useRef<HTMLDetailsElement>(null);
   const methodId = useId();
@@ -163,10 +316,7 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
 
   function discover(service: GoogleService, selected?: string) {
     void perform(async () => {
-      const confirmTracking = service === 'analytics' && !!selected && !!settings?.analytics.trackingEnabled
-        && window.confirm('Publish the selected stream’s Google Analytics tag on the public website?');
-      if (service === 'analytics' && selected && settings?.analytics.trackingEnabled && !confirmTracking) return;
-      const result = await send({ action: 'discover', service, selected, confirmTracking });
+      const result = await send({ action: 'discover', service, selected });
       if (service === 'analytics') {
         setStreams(result.streams ?? []);
         setAnalyticsResult(result.message ?? '');
@@ -205,53 +355,40 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
     }, 'search-console');
   }
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  function save(event: FormEvent<HTMLFormElement>, area: 'account' | 'tracking' | GoogleService) {
     event.preventDefault();
     if (!settings) return;
     const fields = new FormData(event.currentTarget);
     const value = (name: string) => String(fields.get(name) ?? '').trim();
     const { account, analytics, search } = settings;
-    const measurementId = value('measurementId');
-    const trackingEnabled = fields.has('trackingEnabled');
-    const needsConfirmation = trackingEnabled && (!analytics.trackingEnabled || measurementId !== (analytics.config.measurementId ?? ''));
-    if (needsConfirmation && !window.confirm('Publish this Google Analytics tag on the public website?')) return;
-    const clientId = value('clientId');
-    const clientSecret = value('clientSecret');
-    const method = value('method');
-    if (account.status !== 'disconnected' && (clientId !== account.clientId || clientSecret)
-      && !window.confirm('Changing the OAuth credentials clears this Google connection. Reconnect after saving. Continue?')) return;
-    const gaConfig = { measurementId, propertyId: value('propertyId') };
-    const gscConfig = {
-      reportingProperty: value('reportingProperty'),
-      ...((search.config.method === 'meta' || value('htmlToken') || value('htmlProperty'))
-        ? { propertyType: 'url-prefix', method: 'meta', property: value('htmlProperty'), token: value('htmlToken') } : {}),
-    };
-    const gaReport = fields.has('analyticsReporting');
-    const gscReport = fields.has('searchReporting');
-    const verificationEnabled = fields.has('htmlEnabled') || search.config.method === 'dns' && !gscConfig.method && search.verificationEnabled;
-    const gaKey = value('analyticsKey');
-    const gscKey = value('searchKey');
     void perform(async () => {
-      if (clientId !== account.clientId || clientSecret || method !== account.method) {
-        await send({ action: 'save-account', revision: account.revision, clientId, clientSecret, method });
+      if (area === 'account') {
+        const clientId = value('clientId') || account.clientId;
+        const clientSecret = value('clientSecret');
+        if (account.status !== 'disconnected' && (clientId !== account.clientId || clientSecret)
+          && !window.confirm('Changing the OAuth credentials clears this Google connection. Reconnect after saving. Continue?')) return;
+        await send({ action: 'save-account', revision: account.revision, clientId, clientSecret, method: value('method'),
+          serviceAccount: value('sharedKey'), clearSharedKey: fields.has('clearSharedKey') });
         setPermission(undefined);
         setProperties([]);
         setStreams([]);
+      } else if (area === 'tracking') {
+        const measurementId = value('measurementId');
+        const trackingEnabled = fields.has('trackingEnabled');
+        const confirmTracking = trackingEnabled && (!analytics.trackingEnabled || measurementId !== analytics.config.measurementId);
+        if (confirmTracking && !window.confirm('Publish this Google Analytics tag on the public website?')) return;
+        await send({ action: 'save-service', service: 'analytics', revision: analytics.revision,
+          config: { measurementId }, trackingEnabled, confirmTracking });
+        setTrackingResult('');
+      } else {
+        const ga = area === 'analytics';
+        await send({ action: 'save-service', service: area, revision: ga ? analytics.revision : search.revision,
+          config: ga ? { propertyId: value('propertyId') } : { reportingProperty: value('reportingProperty') },
+          reportingEnabled: fields.has('reportingEnabled'), serviceAccount: value('serviceAccount'), clearKey: fields.has('clearKey') });
+        if (ga) setAnalyticsResult('');
+        else { setSearchResult(''); setPermission(undefined); }
       }
-      if (gaKey || fields.has('clearAnalyticsKey') || gaReport !== analytics.reportingEnabled || trackingEnabled !== analytics.trackingEnabled
-        || Object.entries(gaConfig).some(([name, next]) => next !== (analytics.config[name] ?? ''))) {
-        await send({ action: 'save-service', service: 'analytics', revision: analytics.revision, config: gaConfig,
-          serviceAccount: gaKey, clearKey: fields.has('clearAnalyticsKey'), reportingEnabled: gaReport, trackingEnabled, confirmTracking: needsConfirmation });
-        setAnalyticsResult('');
-      }
-      if (gscKey || fields.has('clearSearchKey') || gscReport !== search.reportingEnabled || verificationEnabled !== search.verificationEnabled
-        || Object.entries(gscConfig).some(([name, next]) => next !== (search.config[name] ?? ''))) {
-        await send({ action: 'save-service', service: 'search-console', revision: search.revision, config: gscConfig,
-          serviceAccount: gscKey, clearKey: fields.has('clearSearchKey'), reportingEnabled: gscReport, verificationEnabled });
-        setSearchResult('');
-        setPermission(undefined);
-      }
-      onToast('success', 'Google Insights settings saved.');
+      onToast('success', 'Google settings saved.');
     });
   }
 
@@ -279,10 +416,12 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
     const details = credentials.current;
     if (!details) return;
     details.open = true;
+    const oauthFields = details.querySelector<HTMLDetailsElement>('details[data-oauth]');
+    if (oauthFields) oauthFields.open = true;
     details.querySelector<HTMLInputElement>('input[name="clientId"]')?.focus();
   }
-  function help(guide: GuideId, issue?: Issue, troubleshooting = false) {
-    return <GoogleHelpButton guide={guide} values={values} issue={issue} troubleshooting={troubleshooting} dialogClassName={styles.guideDialog}
+  function help(guide: GuideId, issue?: Issue, troubleshooting = false, setup = false) {
+    return <GoogleHelpButton guide={guide} values={values} issue={issue} troubleshooting={troubleshooting} setup={setup} dialogClassName={styles.guideDialog}
       onCredentials={guide === 'oauth' && settings ? focusCredentials : undefined} />;
   }
   function problem(issue?: Issue) {
@@ -291,7 +430,6 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
   return <section aria-labelledby="google-insights-heading">
     <header className={`${styles.providerHeading} flex flex-wrap items-center justify-between gap-x-4 gap-y-1`}>
       <h3 id="google-insights-heading" className="text-base">Google Insights</h3>
-      <span className={`${connected ? styles.success : styles.muted} text-sm`}>{oauth ? connected ? 'Shared Google connection active' : 'Connect a Google account' : account ? 'Service Account mode' : ''}</span>
     </header>
     {notice && <div role="group" aria-label="Google connection notification" className={`${styles.notice} ${notice.error ? styles.error : ''} mx-4 mt-3 space-y-2 text-sm sm:mx-6`}>
       <div className="flex flex-wrap items-center gap-1"><p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>{problem(notice.issue)}</div>
@@ -301,76 +439,38 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
       </div>}
     </div>}
     {!settings && !notice && <p role="status" className={`${styles.muted} px-4 py-3 text-sm sm:px-6`}>Loading Google settings…</p>}
-    {account && analytics && search && <form onSubmit={save}>
-      <fieldset disabled={busy} className="min-w-0">
-        <Section title="Google account" icon={<Link2 size={17} />} help={help('account')}>
-          <div key={account.revision ?? 'new'} className={styles.accountFields}>
-            <div className="max-w-sm">
-              <div className={styles.fieldLabel}><label htmlFor={methodId}>Connection method</label>{help('method')}</div>
-              <select id={methodId} name="method" className={input} defaultValue={account.method}>
-                <option value="oauth">Google account (OAuth)</option><option value="service-account">Service Account</option>
-              </select>
-              <div className={`${styles.muted} flex items-center gap-1 text-sm`}>Service Account authentication {help('service')}</div>
+    {account && analytics && search && <fieldset disabled={busy} className="min-w-0">
+        <Section title="Google Analytics 4" icon={<BarChart3 size={17} />} help={help('analytics')} setup={help('analytics', undefined, false, true)}>
+          <form key={analytics.config.measurementId + ':' + analytics.trackingEnabled} className="space-y-2" onSubmit={(event) => save(event, 'tracking')}>
+            <div className={styles.fieldGrid}>
+              <Field name="measurementId" label="GA4 Measurement ID" value={analytics.config.measurementId} placeholder="G-XXXXXXXXXX" help={help('measurement')} />
+              <Toggle name="trackingEnabled" label="Enable website tracking" checked={analytics.trackingEnabled} />
             </div>
-            <details ref={credentials} open={oauth && !account.hasClientSecret} className={`${styles.disclosure} ${styles.muted} space-y-2 text-sm`}>
-              <summary>Google OAuth credentials {help('oauth')}</summary>
-              <div className={styles.fieldGrid}>
-                <Field label="Client ID" name="clientId" value={account.clientId} help={help('clientId')} />
-                <Field label="Client Secret" name="clientSecret" secret placeholder={account.hasClientSecret ? 'Saved. Type a new value.' : undefined} help={help('secret')} />
-              </div>
-              <dl className="space-y-2">
-                <div>
-                  <dt className="flex items-center gap-1">Authorized redirect URI {help('redirect', values.baseError ? 'base' : undefined)}</dt>
-                  <dd className="flex flex-wrap items-center gap-2">
-                    {account.redirectUri ? <><code className="min-w-0 break-all text-xs">{account.redirectUri}</code><GoogleCopyButton key={account.redirectUri} value={account.redirectUri} label="authorized redirect URI" /></>
-                      : <p>{values.baseError === 'invalid' ? 'APP_BASE_URL is invalid. Set it to the application origin.' : 'Set APP_BASE_URL for this deployment to generate the Google callback.'}</p>}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="flex items-center gap-1">Canonical Website URL {help('canonical', !values.canonical ? 'canonical' : undefined)}</dt>
-                  <dd>{values.canonical ? <code className="break-all text-xs">{values.canonical}</code> : <CanonicalSettingsLink />}</dd>
-                </div>
-              </dl>
-            </details>
-          </div>
-          {oauth && <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div className={`${styles.muted} min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]`}>
-              <div className="flex flex-wrap items-center gap-1"><p>{account.status === 'reconnect' ? 'Authorization expired. Reconnect your account.' : account.email || 'No Google account connected.'}</p>{account.status === 'reconnect' && problem('revoked')}</div>
-              {account.lastConnectedAt && <p>Last successful connection {new Date(account.lastConnectedAt).toLocaleString()}</p>}
-              {connected && <p>Reporting permissions {account.analytics && account.search ? 'GA4 and Search Console' : account.analytics ? 'GA4' : account.search ? 'Search Console' : 'Awaiting permission'}</p>}
-            </div>
+            <p className={styles.muted + ' text-sm'} role="status">{trackingResult || (analytics.trackingEnabled ? 'Tracking configuration saved. Check Realtime in Google Analytics to confirm collection.' : analytics.config.measurementId ? 'Tracking disabled.' : 'Tracking is not configured.')}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={`${button} ${styles.accentButton}`} disabled={!account.hasClientSecret || !account.clientId || !account.redirectUri} onClick={() => connect('connect', undefined, !!account.email)}>{account.email ? 'Reconnect Google account' : 'Connect Google account'}</button>
-              {account.email && <>
-                <button type="button" className={button} onClick={() => test('account')}>Test account connection</button>
-                <button type="button" className={button} onClick={() => {
-                  if (window.confirm('Disconnect Google reporting for GA4 and Search Console? Your tracking tag and domain verification stay in place.')) {
-                    void perform(async () => { await send({ action: 'disconnect', confirm: true }); setProperties([]); setStreams([]); setPermission(undefined); setConsent(undefined); setSearchResult(''); setAnalyticsResult(''); setNotice({ text: 'Google account disconnected.' }); });
-                  }
-                }}>Disconnect</button>
-              </>}
+              <button type="submit" className={primary}>Save tracking</button>
+              <button type="button" className={button} disabled={!analytics.trackingEnabled} onClick={() => {
+                void perform(async () => {
+                  const result = await send({ action: 'check-tracking' });
+                  setTrackingResult(result.message ?? '');
+                }, 'analytics');
+              }}>Check tracking tag</button>
+              <a className={button + ' ' + link} href="https://analytics.google.com/" target="_blank" rel="noreferrer">Open Google Analytics</a>
             </div>
-          </div>}
-        </Section>
-        <Section title="Google Analytics 4" icon={<BarChart3 size={17} />} help={help('analytics')}>
+          </form>
+          <details className={styles.disclosure + ' space-y-3 text-sm'} open={analytics.reportingEnabled || undefined}>
+            <summary>Analytics Reporting (optional)</summary>
+            <form key={analytics.config.propertyId + ':' + analytics.reportingEnabled + ':' + analytics.hasServiceAccountOverride} className="space-y-2" onSubmit={(event) => save(event, 'analytics')}>
+              <Toggle name="reportingEnabled" label="Enable analytics reporting" checked={analytics.reportingEnabled} />
+              <Field name="propertyId" label="GA4 Property ID" value={analytics.config.propertyId} help={help('property')} />
+              {!oauth && <details className={styles.disclosure}><summary>Use a different Service Account for GA4</summary>
+                <ServiceAccountField name="serviceAccount" stored={analytics.hasServiceAccountOverride} help={help('service')} />
+                {analytics.hasServiceAccountOverride && <Toggle name="clearKey" label="Remove GA4 Service Account override" checked={false} />}
+              </details>}
+              <button type="submit" className={primary}>Save analytics reporting</button>
+            </form>
           <div className={styles.serviceBody}>
             <div className="min-w-0 space-y-2">
-              <div key={analytics.revision ?? 'new'} className="space-y-1">
-                <div className="flex flex-wrap gap-x-5">
-                  <Toggle name="analyticsReporting" label="Enable reporting" checked={analytics.reportingEnabled} />
-                  <Toggle name="trackingEnabled" label="Enable website tracking" checked={analytics.trackingEnabled} />
-                </div>
-                <p className={`${styles.muted} text-sm [overflow-wrap:anywhere]`}>{analytics.config.propertyId ? `Property ${analytics.config.propertyId}` : 'No reporting property selected'} · {analytics.config.measurementId || 'No Measurement ID'} · {analytics.trackingEnabled ? 'Tag enabled on the website' : 'Website tag unpublished'}</p>
-                <details className={`${styles.disclosure} space-y-2 text-sm`}>
-                  <summary>Advanced Analytics settings</summary>
-                  <div className={styles.fieldGrid}>
-                    <Field name="propertyId" label="GA4 Property ID" value={analytics.config.propertyId} help={help('property')} />
-                    <Field name="measurementId" label="GA4 Measurement ID" value={analytics.config.measurementId} help={help('measurement')} />
-                    <Field name="analyticsKey" label="Service Account JSON or Base64" secret placeholder={analytics.hasServiceAccount ? 'Credential available' : undefined} help={help('service')} />
-                  </div>
-                  {analytics.hasServiceAccount && <Toggle name="clearAnalyticsKey" label="Remove Service Account credential" checked={false} />}
-                </details>
-              </div>
               {streams.length > 0 && (streams.length > 1 || !streams.some((stream) => stream.propertyId === analytics.config.propertyId && stream.measurementId === analytics.config.measurementId)) && <label className="block space-y-1.5 text-sm">
                 <span>Web data stream</span><select className={input} value={streams.find((stream) => stream.propertyId === analytics.config.propertyId && stream.measurementId === analytics.config.measurementId)?.id ?? ''} onChange={(event) => discover('analytics', event.target.value)}>
                   <option value="" disabled>Choose a stream for this website</option>{streams.map((stream) => <option key={stream.id} value={stream.id}>{[stream.accountName, stream.propertyName, stream.streamName || stream.url, stream.measurementId].filter(Boolean).join(' · ')}</option>)}
@@ -384,33 +484,25 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
               {connected && !analytics.config.propertyId && <a className={`${button} ${link}`} href="https://analytics.google.com/" target="_blank" rel="noreferrer">Open Google Analytics</a>}
             </div>
           </div>
+          </details>
         </Section>
-        <Section title="Google Search Console" icon={<Globe size={17} />} help={help('search')}>
+        <Section title="Google Search Console" icon={<Globe size={17} />} help={help('search')} setup={help('search', undefined, false, true)}>
+          <SearchOwnership key={JSON.stringify([search.verificationEnabled, ...['propertyType', 'property', 'method', 'token', 'dnsName', 'dnsType', 'zoneId'].map((key) => search.config[key])])}
+            search={search} canonical={settings?.website.canonicalUrl ?? ''} cloudflare={cloudflare} onToast={onToast}
+            send={send} perform={(task) => perform(task, 'search-console')} help={help} />
+          <details className={styles.disclosure + ' space-y-3 text-sm'} open={search.reportingEnabled || undefined}>
+            <summary>Search Performance Reporting (optional)</summary>
+            <form key={search.config.reportingProperty + ':' + search.reportingEnabled + ':' + search.hasServiceAccountOverride} className="space-y-2" onSubmit={(event) => save(event, 'search-console')}>
+              <Toggle name="reportingEnabled" label="Enable search performance reporting" checked={search.reportingEnabled} />
+              <Field name="reportingProperty" label="GSC Site URL override" placeholder={search.siteUrl} value={search.config.reportingProperty} help={help('searchUrl')} />
+              {!oauth && <details className={styles.disclosure}><summary>Use a different Service Account for Search Console</summary>
+                <ServiceAccountField name="serviceAccount" stored={search.hasServiceAccountOverride} help={help('service')} />
+                {search.hasServiceAccountOverride && <Toggle name="clearKey" label="Remove Search Console Service Account override" checked={false} />}
+              </details>}
+              <button type="submit" className={primary}>Save search reporting</button>
+            </form>
           <div className={styles.serviceBody}>
             <div className="min-w-0 space-y-2">
-              <div key={search.revision ?? 'new'} className="space-y-1">
-                <Toggle name="searchReporting" label="Enable reporting" checked={search.reportingEnabled} />
-                <p className={`${styles.muted} text-sm [overflow-wrap:anywhere]`}>{search.domain || <CanonicalSettingsLink />} · {search.siteUrl || 'No reporting property selected'}{permission ? ` · ${permissions[permission]}` : permission === '' ? ' · Access not confirmed' : ''}</p>
-                <details className={`${styles.disclosure} space-y-2 text-sm`}>
-                  <summary>Advanced Search Console settings</summary>
-                  <div className={styles.fieldGrid}>
-                    <Field name="reportingProperty" label="GSC Site URL" value={search.config.reportingProperty} help={help('searchUrl')} />
-                    <Field name="searchKey" label="Service Account JSON or Base64" secret placeholder={search.hasServiceAccount ? 'Credential available' : undefined} help={help('service')} />
-                    <Field name="htmlProperty" label="HTML verification URL prefix" value={search.config.method === 'meta' ? search.config.property : ''} placeholder="https://example.com/" />
-                    <Field name="htmlToken" label="HTML verification token" value={search.config.method === 'meta' ? search.config.token : ''} />
-                  </div>
-                  <Toggle name="htmlEnabled" label="Publish HTML verification tag" checked={search.config.method === 'meta' && search.verificationEnabled} />
-                  {search.hasServiceAccount && <Toggle name="clearSearchKey" label="Remove Service Account credential" checked={false} />}
-                  {(!oauth || connected && account.search) && !permission && <div className="space-y-2">
-                    <p>Copy the complete TXT value from the manual verification option in <a className={link} href="https://search.google.com/search-console" target="_blank" rel="noreferrer">Google Search Console</a>.</p>
-                    <Field name="dnsToken" label="Manual DNS TXT value" value={search.config.method === 'dns' && search.config.token ? 'google-site-verification=' + search.config.token : ''} placeholder="google-site-verification=…" />
-                    <button type="button" className={button} onClick={(event) => {
-                      const form = event.currentTarget.form;
-                      if (form) verification({ action: 'preview-verification', token: new FormData(form).get('dnsToken') });
-                    }}>Preview manual TXT record</button>
-                  </div>}
-                </details>
-              </div>
               {available.length > 0 && (available.length > 1 || !permission) && <label className="block space-y-1.5 text-sm">
                 <span>Search Console property</span><select className={input} value={available.some((property) => property.siteUrl === search.siteUrl) ? search.siteUrl : ''} onChange={(event) => discover('search-console', event.target.value)}>
                   <option value="" disabled>Choose a property for this website</option>{available.map((property) => <option key={property.siteUrl} value={property.siteUrl}>{property.siteUrl}</option>)}
@@ -440,16 +532,69 @@ export default function GoogleInsightsPanel({ onToast }: { onToast: (type: 'succ
               {progress && ['approved', 'dns-saved', 'verified'].includes(progress.stage) && <button type="button" className={button} onClick={() => verification({ action: 'advance-verification', id: progress.id })}>Retry verification</button>}
             </div>
           </div>
+          </details>
         </Section>
-        <div className={styles.footer}>
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" className={primary}>Save all Google settings</button>
-            {busy
-              ? <span role="status" className={`${styles.muted} text-sm`}>Working…</span>
-              : <p className={`${styles.muted} text-sm`}>Changes take effect after you save.</p>}
+        <Section title="Google Reporting Credentials (Advanced)" icon={<Link2 size={17} />} help={help('account')} setup={help('oauth')}>
+          <details ref={credentials} className={styles.disclosure}>
+          <summary>Reporting credentials</summary>
+          <form className="space-y-3" onSubmit={(event) => save(event, 'account')}>
+          <div key={account.revision ?? 'new'} className={styles.accountFields}>
+            <div className="max-w-sm">
+              <div className={styles.fieldLabel}><label htmlFor={methodId}>Connection method</label>{help('method')}</div>
+              <select id={methodId} name="method" className={input} value={methodDraft ?? account.method} onChange={(event) => setMethodDraft(event.target.value as Settings['account']['method'])}>
+                <option value="oauth">Google account (OAuth)</option><option value="service-account">Service Account</option>
+              </select>
+            </div>
+            {(methodDraft ?? account.method) === 'oauth' && <details data-oauth className={`${styles.disclosure} ${styles.muted} space-y-2 text-sm`}>
+              <summary>Google OAuth credentials</summary>
+              <div className={styles.fieldGrid}>
+                <Field label="Client ID" name="clientId" value={account.clientId} help={help('clientId')} />
+                <Field label="Client Secret" name="clientSecret" secret placeholder={account.hasClientSecret ? 'Saved. Type a new value.' : undefined} help={help('secret')} />
+              </div>
+              <dl className="space-y-2">
+                <div>
+                  <dt className="flex items-center gap-1">Authorized redirect URI {help('redirect', values.baseError ? 'base' : undefined)}</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    {account.redirectUri ? <><code className="min-w-0 break-all text-xs">{account.redirectUri}</code><GoogleCopyButton key={account.redirectUri} value={account.redirectUri} label="authorized redirect URI" /></>
+                      : <p>{values.baseError === 'invalid' ? 'APP_BASE_URL is invalid. Set it to the application origin.' : 'Set APP_BASE_URL for this deployment to generate the Google callback.'}</p>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="flex items-center gap-1">Canonical Website URL {help('canonical', !values.canonical ? 'canonical' : undefined)}</dt>
+                  <dd>{values.canonical ? <code className="break-all text-xs">{values.canonical}</code> : <CanonicalSettingsLink />}</dd>
+                </div>
+              </dl>
+            </details>}
+            {(methodDraft ?? account.method) === 'service-account' && <div className="space-y-3">
+              <ServiceAccountField name="sharedKey" stored={!!account.serviceAccountEmail} help={help('service')} />
+              {account.serviceAccountEmail && <>
+                <div className="flex flex-wrap items-center gap-2 text-sm"><code className="break-all">{account.serviceAccountEmail}</code><GoogleCopyButton value={account.serviceAccountEmail} label="Service Account email" /></div>
+                <Toggle name="clearSharedKey" label="Remove shared Service Account key" checked={false} />
+              </>}
+            </div>}
           </div>
-        </div>
-      </fieldset>
-    </form>}
+          <button type="submit" className={primary}>Save reporting credentials</button>
+          </form>
+          {oauth && <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div className={`${styles.muted} min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]`}>
+              <div className="flex flex-wrap items-center gap-1"><p>{account.status === 'reconnect' ? 'Authorization expired. Reconnect your account.' : account.email || 'No Google account connected.'}</p>{account.status === 'reconnect' && problem('revoked')}</div>
+              {account.lastConnectedAt && <p>Last successful connection {new Date(account.lastConnectedAt).toLocaleString()}</p>}
+              {connected && <p>Reporting permissions {account.analytics && account.search ? 'GA4 and Search Console' : account.analytics ? 'GA4' : account.search ? 'Search Console' : 'Awaiting permission'}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={`${button} ${styles.accentButton}`} disabled={!account.hasClientSecret || !account.clientId || !account.redirectUri} onClick={() => connect('connect', undefined, !!account.email)}>{account.email ? 'Reconnect Google account' : 'Connect Google account'}</button>
+              {account.email && <>
+                <button type="button" className={button} onClick={() => test('account')}>Test account connection</button>
+                <button type="button" className={button} onClick={() => {
+                  if (window.confirm('Disconnect Google reporting for GA4 and Search Console? Your tracking tag and domain verification stay in place.')) {
+                    void perform(async () => { await send({ action: 'disconnect', confirm: true }); setProperties([]); setStreams([]); setPermission(undefined); setConsent(undefined); setSearchResult(''); setAnalyticsResult(''); setNotice({ text: 'Google account disconnected.' }); });
+                  }
+                }}>Disconnect</button>
+              </>}
+            </div>
+          </div>}
+          </details>
+        </Section>
+    </fieldset>}
   </section>;
 }

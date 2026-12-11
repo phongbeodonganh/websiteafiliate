@@ -1,14 +1,14 @@
-export const integrationKinds = ['resend', 'search-console', 'analytics'] as const;
+export const integrationKinds = ['resend', 'search-console', 'analytics', 'cloudflare'] as const;
 export type DashboardIntegrationKind = typeof integrationKinds[number];
 export type IntegrationKind = DashboardIntegrationKind | 'google-account';
 
 export const integrationFields = {
   resend: {
-    values: ['sendingDomain', 'receivingDomain', 'zoneId', 'from', 'replyTo', 'siteName', 'webhookOrigin'],
+    values: ['sendingDomain', 'receivingDomain', 'zoneId', 'sendingZoneId', 'receivingZoneId', 'dnsMode', 'from', 'replyTo', 'siteName', 'webhookOrigin'],
     secrets: ['apiKey', 'cloudflareToken', 'webhookSecret'],
   },
   'search-console': {
-    values: ['propertyType', 'property', 'method', 'token', 'zoneId', 'reportingProperty'],
+    values: ['propertyType', 'property', 'method', 'token', 'dnsType', 'dnsName', 'zoneId', 'reportingProperty'],
     secrets: ['cloudflareToken', 'serviceAccount'],
   },
   analytics: {
@@ -16,8 +16,12 @@ export const integrationFields = {
     secrets: ['serviceAccount'],
   },
   'google-account': {
-    values: ['clientId', 'method'],
-    secrets: ['clientSecret'],
+    values: ['clientId', 'method', 'serviceAccountEmail'],
+    secrets: ['clientSecret', 'serviceAccount'],
+  },
+  cloudflare: {
+    values: [],
+    secrets: ['apiToken'],
   },
 } as const;
 
@@ -46,13 +50,29 @@ export function searchPropertyId(value: string) {
   return isDomain(domain) ? 'sc-domain:' + domain : '';
 }
 
+export function searchDnsRecord(config: IntegrationValues) {
+  if (config.method !== 'dns' || !config.property || !config.token) return null;
+  const domain = config.propertyType === 'domain' ? config.property : new URL(config.property).hostname;
+  const rawName = (config.dnsName || '@').toLowerCase();
+  const name = rawName === '@' ? domain
+    : rawName === domain || rawName.endsWith('.' + domain) || rawName.endsWith('.') ? rawName.replace(/\.$/, '')
+      : rawName + '.' + domain;
+  if (name.length > 253 || name.split('.').some((label) => label.length > 63)
+    || !(name === domain || name.endsWith('.' + domain))) return null;
+  const type = config.dnsType === 'CNAME' ? 'CNAME' : 'TXT';
+  const content = type === 'CNAME' ? config.token : 'google-site-verification=' + config.token;
+  return { name, type, content } as const;
+}
+
 export function propertyUrl(value: string, originOnly = false) {
   try {
     const url = new URL(value);
     if (!/^https?:\/\//i.test(value) || !isDomain(url.hostname) || url.username || url.password
       || url.search || url.hash) return '';
     if (originOnly && (url.protocol !== 'https:' || url.pathname !== '/' || url.port)) return '';
-    return originOnly ? url.origin : url.href;
+    if (originOnly) return url.origin;
+    if (/[\s\\\u0000-\u001f\u007f]/.test(value)) return '';
+    return /^https?:\/\/[^/]+$/i.test(value) ? value + '/' : value;
   } catch {
     return '';
   }

@@ -8,17 +8,18 @@ const settings: View = {
   website: { name: 'Example Studio', canonicalUrl: website, applicationBaseUrl: 'http://localhost:3000', baseUrlError: null },
   account: {
     method: 'oauth', revision: 'account', clientId: 'fixture.apps.googleusercontent.com',
-    hasClientSecret: true, email: '', status: 'disconnected', lastConnectedAt: null,
+    hasClientSecret: true, email: '', serviceAccountEmail: '', status: 'disconnected', lastConnectedAt: null,
     analytics: false, search: false, verification: false, registration: false, redirectUri: callback,
   },
   analytics: {
     revision: 'ga', config: { propertyId: '1234567', measurementId: 'G-FIXTURE01' },
-    reportingEnabled: true, trackingEnabled: false, verificationEnabled: false, hasServiceAccount: true,
+    reportingEnabled: true, trackingEnabled: false, verificationEnabled: false, hasServiceAccount: true, hasServiceAccountOverride: true,
   },
   search: {
     revision: 'gsc', config: { reportingProperty: 'sc-domain:example.test' },
     reportingEnabled: false, trackingEnabled: false, verificationEnabled: false,
-    hasServiceAccount: false, domain: 'example.test', siteUrl: 'sc-domain:example.test', verification: null,
+    hasServiceAccount: false, hasServiceAccountOverride: false, domain: 'example.test', siteUrl: 'sc-domain:example.test',
+    verification: null, verificationCheck: null, ownershipVerified: false,
   },
 };
 
@@ -31,6 +32,15 @@ async function mockSettings(page: Page, view = settings) {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/cms/integrations/google' && route.request().method() === 'GET') {
       return route.fulfill({ json: { status: 'success', data: view } });
+    }
+    if (path === '/api/v1/cms/integrations' && route.request().method() === 'GET') {
+      const common = { config: {}, credentials: {}, revision: null, enabled: false, validation: 'unchecked',
+        provisioning: 'idle', lastValidatedAt: null, lastError: '', busy: false };
+      return route.fulfill({ json: { status: 'success', data: [
+        { ...common, kind: 'cloudflare', defaultDomain: 'example.test', configured: false, connected: false, zone: null,
+          conflict: [], permissions: [], lastSuccessfulTest: null, legacy: false, legacySources: [] },
+        { ...common, kind: 'resend' },
+      ] } });
     }
     if (path === '/api/v1/cms/settings') {
       return route.fulfill({ json: { status: 'success', data: { canonicalUrl: view.website.canonicalUrl } } });
@@ -83,6 +93,8 @@ test('selects the relevant guides and fits the scrollable dialog at a narrow vie
   await mockSettings(page);
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/admin?tab=integrations');
+  const setupButton = await page.getByRole('button', { name: 'Setup Guide for Cloudflare setup' }).boundingBox();
+  expect(setupButton?.width).toBeGreaterThan(60);
   await page.getByRole('button', { name: 'Help with Google Search Console', exact: true }).click();
   const search = page.getByRole('dialog', { name: 'Google Search Console' });
   await expect(search).toBeVisible();
@@ -91,15 +103,16 @@ test('selects the relevant guides and fits the scrollable dialog at a narrow vie
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(() => search.evaluate((dialog) => getComputedStyle(dialog).backgroundColor)).not.toBe(lightBackground);
   await expect(search.getByText('example.test', { exact: true })).toBeVisible();
-  await expect(search.getByRole('link', { name: 'Open Google Search Console' })).toHaveAttribute('href', 'https://search.google.com/search-console');
+  await expect(search.getByRole('link', { name: 'Open Google Search Console' }).first()).toHaveAttribute('href', 'https://search.google.com/search-console');
   const dimensions = await search.evaluate((dialog) => ({
     width: dialog.clientWidth, contentWidth: dialog.scrollWidth, height: dialog.clientHeight, contentHeight: dialog.scrollHeight,
   }));
   expect(dimensions.contentWidth).toBeLessThanOrEqual(dimensions.width);
   expect(dimensions.width).toBeLessThan(375);
   expect(dimensions.contentHeight).toBeGreaterThan(dimensions.height);
-  await search.getByRole('link', { name: 'Verify site ownership' }).scrollIntoViewIfNeeded();
+  await search.getByRole('link', { name: 'Verify site ownership' }).last().scrollIntoViewIfNeeded();
   await expect(search.getByRole('button', { name: 'Close guide' })).toBeInViewport();
+  await test.info().attach('search-guide-mobile', { body: await page.screenshot(), contentType: 'image/png' });
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Help with Google Analytics 4' }).click();
@@ -119,6 +132,7 @@ test('links missing configuration to the canonical field and opens error-specifi
   await expect(page.getByRole('dialog', { name: 'Google account' }).getByText('Personal mode account mismatch (client_user_mismatch)')).toBeVisible();
   await expect(page.getByText('private-test-detail')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await page.getByText('Reporting credentials', { exact: true }).click();
   await page.getByText('Google OAuth credentials', { exact: true }).click();
   await expect(page.getByText('APP_BASE_URL is invalid. Set it to the application origin.')).toBeVisible();
   await expect(page.getByRole('button', { name: /Copy authorized redirect URI/i })).toHaveCount(0);
@@ -143,4 +157,26 @@ test('shows the exact callback beside a mismatch and opens the disabled API guid
   await page.getByRole('region', { name: 'Google Analytics 4' }).getByRole('button', { name: 'Refresh properties' }).click();
   await page.getByRole('button', { name: 'Troubleshoot A Google API is disabled' }).first().click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'A Google API is disabled' })).toBeVisible();
+});
+
+test('keeps an ownership draft when opening its setup guide or navigating to shared Cloudflare', async ({ page }) => {
+  await mockSettings(page);
+  await page.goto('/admin?tab=integrations');
+  const search = page.getByRole('region', { name: 'Google Search Console', exact: true });
+  await search.getByRole('combobox', { name: /Property type/ }).selectOption('url-prefix');
+  const prefix = search.getByRole('textbox', { name: 'Exact URL prefix' });
+  await prefix.fill('https://www.example.test/news/');
+  await search.getByRole('combobox', { name: 'Verification method' }).selectOption('dns');
+  await search.getByRole('textbox', { name: 'DNS record value' }).fill('google-site-verification=unsaved');
+  await search.getByRole('button', { name: 'Setup Guide for Google Search Console' }).click();
+  const guide = page.getByRole('dialog', { name: 'Google Search Console' });
+  await guide.getByRole('navigation', { name: 'Guide contents' }).getByRole('button', { name: 'Create and verify a URL Prefix property' }).click();
+  await expect(guide.getByRole('heading', { name: 'Create and verify a URL Prefix property' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await search.getByRole('link', { name: 'Configure Cloudflare' }).click();
+  await expect(page).toHaveURL(/#cloudflare-settings$/);
+  await expect(page.locator('input[type="password"][name="apiToken"]')).toHaveCount(1);
+  await expect(prefix).toHaveValue('https://www.example.test/news/');
+  await expect(search.getByRole('textbox', { name: 'DNS record value' })).toHaveValue('google-site-verification=unsaved');
+  await test.info().attach('integrations-desktop', { body: await page.screenshot(), contentType: 'image/png' });
 });

@@ -5,7 +5,7 @@ import { googleDomain, googleRedirectUri, googleSwitches, hasServiceAccount, typ
 import { canReadSearch, discoverAnalytics, discoverSearch } from './discovery';
 import { googleOAuthClient } from './oauth';
 import { googleRequest, hasScope, readGoogle } from './provider';
-import { IntegrationError, saveIntegration, type IntegrationRecord } from '@/lib/integrations/store';
+import { IntegrationError, parseServiceAccount, saveIntegration, type IntegrationRecord } from '@/lib/integrations/store';
 import { dnsPreviewHash, type DnsChange } from '@/lib/integrations/dns';
 
 export type GoogleConfiguration = Awaited<ReturnType<typeof readGoogleConfiguration>>;
@@ -15,6 +15,7 @@ export function googleSettingsView({ site, siteName, deployment, records, accoun
   const service = (record: IntegrationRecord) => ({
     revision: record.revision || null, config: record.config, ...googleSwitches(record),
     hasServiceAccount: hasServiceAccount(record),
+    hasServiceAccountOverride: Boolean(record.credentials?.serviceAccount),
   });
   const domain = googleDomain(site);
   const search = records['search-console'];
@@ -22,7 +23,7 @@ export function googleSettingsView({ site, siteName, deployment, records, accoun
   const change: DnsChange | null = progress?.stage === 'preview' ? {
     name: progress.domain, type: 'TXT', content: progress.token, zoneId: progress.zoneId, action: progress.dnsAction,
   } : null;
-  const preview = change && search.previewHash === dnsPreviewHash(search, [change]) ? { change, approval: search.previewHash } : null;
+  const preview = change && search.previewHash === dnsPreviewHash(search, [change], progress?.cloudflareVersion) ? { change, approval: search.previewHash } : null;
   const verification = progress && progress.domain === domain && (progress.subject === grant?.subject || progress.mode === 'manual' && progress.subject === '')
     ? { id: progress.id, domain, mode: progress.mode, stage: progress.stage, preview } : null;
   return {
@@ -30,6 +31,7 @@ export function googleSettingsView({ site, siteName, deployment, records, accoun
     account: {
       method, revision: account?.revision ?? null, clientId: account?.config.clientId ?? '',
       hasClientSecret: Boolean(account?.credentials?.clientSecret), email: grant?.email ?? '',
+      serviceAccountEmail: account?.config.serviceAccountEmail ?? '',
       status: grant?.revoked ? 'reconnect' : grant ? 'connected' : 'disconnected',
       lastConnectedAt: grant?.lastConnectedAt.toISOString() ?? null,
       analytics: hasScope(grant?.scopes, 'analytics'), search: hasScope(grant?.scopes, 'search-console'),
@@ -37,7 +39,11 @@ export function googleSettingsView({ site, siteName, deployment, records, accoun
       redirectUri: googleRedirectUri(deployment.base),
     },
     analytics: service(records.analytics),
-    search: { ...service(records['search-console']), siteUrl: searchConsoleProperty(records['search-console']), domain, verification },
+    search: {
+      ...service(search), siteUrl: searchConsoleProperty(search), domain, verification, verificationCheck: search.verificationCheck ?? null,
+      ownershipVerified: Boolean(verification?.mode === 'automatic' && (progress?.ownershipVerified || progress?.stage === 'verified')
+        && search.config.propertyType === 'domain' && search.config.property === domain),
+    },
   } as const;
 }
 
@@ -49,6 +55,10 @@ export async function saveGoogleService(
   const before = googleSwitches(record);
   const after = { ...before, ...switches };
   const values = { ...record.config, ...config };
+  if (record._id === 'search-console' && before.reportingEnabled && !Object.hasOwn(config, 'reportingProperty')
+    && !record.config.reportingProperty && ['propertyType', 'property'].some((key) => values[key] !== record.config[key])) {
+    values.reportingProperty = searchConsoleProperty(record);
+  }
   if (record._id === 'analytics' && after.trackingEnabled && (!before.trackingEnabled || values.measurementId !== record.config.measurementId)
     && !confirmTracking) throw new IntegrationError('Confirm that you want to publish this GA4 tracking tag.');
   if (record._id === 'analytics' && after.trackingEnabled && !values.measurementId) {
@@ -57,8 +67,8 @@ export async function saveGoogleService(
   if (after.reportingEnabled && (record._id === 'analytics' ? !values.propertyId : !(values.reportingProperty || values.property))) {
     throw new IntegrationError('Select a Google property before enabling reporting.');
   }
-  if (record._id === 'search-console' && after.verificationEnabled && values.method !== 'dns' && (!values.token || !values.property)) {
-    throw new IntegrationError('Enter the URL prefix and HTML verification token before enabling verification.');
+  if (record._id === 'search-console' && after.verificationEnabled && (!values.token || !values.property || !values.propertyType)) {
+    throw new IntegrationError('Enter the property and verification record generated by Google.');
   }
   return saveIntegration(record._id, revision, values, secret === undefined ? {} : { serviceAccount: secret }, clearKey ? ['serviceAccount'] : [], after);
 }
@@ -71,12 +81,21 @@ export async function saveGoogleAccount(config: GoogleConfiguration, revision: s
   if (input.clientSecret !== undefined && (typeof input.clientSecret !== 'string' || input.clientSecret.length > 512)) {
     throw new IntegrationError('Enter a valid Google OAuth Client Secret.');
   }
+  if (input.serviceAccount !== undefined && (typeof input.serviceAccount !== 'string' || input.serviceAccount.length > 24_000)) {
+    throw new IntegrationError('Enter a valid Google service account JSON key.');
+  }
+  const sharedKey = typeof input.serviceAccount === 'string' ? input.serviceAccount.trim() : '';
+  const serviceAccountEmail = input.clearSharedKey === true ? ''
+    : sharedKey ? parseServiceAccount(sharedKey).client_email : config.account?.config.serviceAccountEmail ?? '';
   return saveIntegration('google-account', revision, {
-    clientId: input.clientId.trim() || config.account?.config.clientId || '', method: input.method,
-  }, input.clientSecret ? { clientSecret: input.clientSecret } : {});
+    clientId: input.clientId.trim() || config.account?.config.clientId || '', method: input.method, serviceAccountEmail,
+  }, {
+    ...(input.clientSecret ? { clientSecret: input.clientSecret } : {}),
+    ...(sharedKey ? { serviceAccount: sharedKey } : {}),
+  }, input.clearSharedKey === true ? ['serviceAccount'] : []);
 }
 
-export async function refreshAnalytics(config: GoogleConfiguration, select?: string, confirmTracking = false) {
+export async function refreshAnalytics(config: GoogleConfiguration, select?: string) {
   if (!config.site) throw new IntegrationError('Set the website’s canonical URL in Website Configuration.');
   const { streams, hasProperties } = await discoverAnalytics(config.account, config.site);
   const record = config.records.analytics;
@@ -86,7 +105,10 @@ export async function refreshAnalytics(config: GoogleConfiguration, select?: str
       && (!record.config.measurementId || record.config.measurementId === streams[0].measurementId) ? streams[0] : undefined;
   if (select && !candidate) throw new IntegrationError('That GA4 web stream is unavailable. Refresh the property list.', 404);
   if (candidate && candidate !== current) {
-    await saveGoogleService(record, record.revision || null, { propertyId: candidate.propertyId, measurementId: candidate.measurementId }, undefined, {}, confirmTracking);
+    await saveGoogleService(record, record.revision || null, {
+      propertyId: candidate.propertyId,
+      ...(!record.config.measurementId ? { measurementId: candidate.measurementId } : {}),
+    });
   }
   return {
     streams,

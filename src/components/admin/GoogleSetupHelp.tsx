@@ -87,25 +87,35 @@ export function CanonicalSettingsLink({ language = 'en' }: { language?: Language
   </Link>;
 }
 
-export function GoogleHelpButton({ guide, values, issue, onCredentials, troubleshooting = false, dialogClassName }: {
+const detailedGuides: Partial<Record<GuideId, GuideId>> = {
+  property: 'analytics', measurement: 'analytics', propertyType: 'search', urlPrefix: 'search',
+  ownership: 'search', dnsRecord: 'search', searchUrl: 'search', clientId: 'oauth', secret: 'oauth', redirect: 'oauth',
+};
+
+export function GoogleHelpButton({ guide, values, issue, onCredentials, troubleshooting = false, setup = false, dialogClassName }: {
   guide: GuideId;
   values: GoogleGuideValues;
   issue?: Issue;
   onCredentials?: () => void;
   troubleshooting?: boolean;
+  setup?: boolean;
   dialogClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [topic, setTopic] = useState(guide);
   const trigger = useRef<HTMLButtonElement>(null);
-  const label = troubleshooting ? 'Troubleshoot ' + (issue ? issues[issue].title[0] : guides[guide].title[0]) : 'Help with ' + guides[guide].title[0];
+  const detailedGuide = detailedGuides[topic];
+  const label = setup ? 'Setup Guide for ' + guides[guide].title[0] : troubleshooting
+    ? 'Troubleshoot ' + (issue ? issues[issue].title[0] : guides[guide].title[0]) : 'Help with ' + guides[guide].title[0];
   return <>
-    <button ref={trigger} type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
-      className={'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-amber-400/10 hover:text-amber-300 ' + focus}
-      onClick={(event) => { event.preventDefault(); setOpen(true); }}>
-      <Info aria-hidden size={15} />
+    <button ref={trigger} type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open} data-setup-guide={setup || undefined}
+      className={(setup ? 'inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-md border px-2.5 text-xs ' : 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-amber-400/10 hover:text-amber-300 ') + focus}
+      onClick={(event) => { event.preventDefault(); setTopic(guide); setOpen(true); }}>
+      {setup ? 'Setup Guide' : <Info aria-hidden size={15} />}
     </button>
     {open && createPortal(
-      <GuideDialog guide={guide} values={values} issue={issue} className={dialogClassName} onClose={(focusCredentials) => {
+      <GuideDialog guide={topic} values={values} issue={topic === guide ? issue : undefined} className={dialogClassName}
+        onFullGuide={detailedGuide ? () => setTopic(detailedGuide) : undefined} onClose={(focusCredentials) => {
         setOpen(false);
         if (focusCredentials && onCredentials) onCredentials();
         else trigger.current?.focus();
@@ -114,13 +124,14 @@ export function GoogleHelpButton({ guide, values, issue, onCredentials, troubles
   </>;
 }
 
-function GuideDialog({ guide, values, issue, onClose, canFocusCredentials, className }: {
+function GuideDialog({ guide, values, issue, onClose, canFocusCredentials, className, onFullGuide }: {
   guide: GuideId;
   values: GoogleGuideValues;
   issue?: Issue;
   onClose: (focusCredentials: boolean) => void;
   canFocusCredentials: boolean;
   className?: string;
+  onFullGuide?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -298,12 +309,27 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials, class
         {issue === 'redirect' && <OfficialLink resource="clients" />}
       </section>}
       {selectedGuide.intro && <p>{t(selectedGuide.intro)}</p>}
+      {onFullGuide && <button type="button" className={button} onClick={() => {
+        onFullGuide();
+        if (ref.current) ref.current.scrollTop = 0;
+        closeButton.current?.focus();
+      }}>{t(['Open full setup guide', 'Mở hướng dẫn đầy đủ'])}</button>}
       {selectedGuide.requires && <p><strong>{t(prerequisites)}.</strong> {t(selectedGuide.requires)}</p>}
       {selectedGuide.values && valuesBlock(selectedGuide.values)}
       {guide === 'redirect' && <>{!issue && <OfficialLink resource="clients" />}{connectionAddresses()}</>}
       {showCanonicalHelp && (guide === 'canonical' || !values.canonical) && <CanonicalSettingsLink language={language} />}
       {guide === 'oauth' && oauthGuide}
-      {selectedGuide.parts?.map((part) => <section className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800" key={part.title[0]}>
+      {(selectedGuide.parts?.length ?? 0) > 2 && <nav aria-label={t(['Guide contents', 'Mục lục hướng dẫn'])}>
+        <ul className="space-y-1">
+          {selectedGuide.parts?.map((part, index) => <li key={part.title[0]}><button type="button" className="text-left underline underline-offset-2"
+            onClick={() => {
+              const section = document.getElementById(title + '-section-' + index);
+              section?.focus({ preventScroll: true });
+              section?.scrollIntoView({ block: 'start' });
+            }}>{t(part.title)}</button></li>)}
+        </ul>
+      </nav>}
+      {selectedGuide.parts?.map((part, index) => <section id={title + '-section-' + index} tabIndex={-1} className="scroll-mt-24 space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800" key={part.title[0]}>
         <h3 className={sectionHeading}>{t(part.title)}</h3>
         {part.links?.map((resource) => <OfficialLink key={resource} resource={resource} />)}
         {part.values && valuesBlock(part.values)}
@@ -317,6 +343,7 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials, class
       </details>}
       <footer className="space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
         <p>{t(['Official documentation reviewed', 'Tài liệu chính thức đã kiểm tra'])} <time dateTime={reviewed}>{reviewed}</time></p>
+        <p>{t(['Menu names are based on provider documentation. Signed-in screens can vary by account, permissions and language.', 'Tên mục theo tài liệu nhà cung cấp. Màn hình sau khi đăng nhập có thể khác tùy tài khoản, quyền và ngôn ngữ.'])}</p>
         <ul className="flex flex-wrap gap-x-4 gap-y-1">{selectedGuide.sources.map((resource) => <li key={resource}><OfficialLink resource={resource} /></li>)}</ul>
       </footer>
     </div>

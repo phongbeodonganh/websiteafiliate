@@ -18,7 +18,7 @@ interface ExistingRecord {
   comment?: string;
   data?: DnsRecord['data'];
 }
-interface Zone { id: string; name: string; status: string; name_servers?: string[] }
+export interface Zone { id: string; name: string; status: string; name_servers?: string[] }
 export interface DnsChange extends DnsRecord {
   zoneId: string;
   action: 'add' | 'keep' | 'conflict';
@@ -77,7 +77,24 @@ export async function resolveZone(token: string, domain: string, zoneId?: string
     if (zones.length === 1) return zones[0];
     if (zones.length > 1) break;
   }
-  throw new IntegrationError('Could not find an active Cloudflare zone for ' + domain + '. Check Zone Read access or enter its Zone ID.');
+  throw new IntegrationError('Could not choose an active Cloudflare zone for ' + domain + '. Check Zone Read access or select a zone manually.');
+}
+
+export async function listCloudflareZones(token: string) {
+  const zones: Zone[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const { result, result_info } = await cloudflare<Zone[]>(token, '/zones?' + new URLSearchParams({
+      status: 'active', page: String(page), per_page: '50',
+    }));
+    zones.push(...result.filter((zone) => zone.status === 'active'));
+    if (page >= (result_info?.total_pages ?? (result.length < 50 ? page : page + 1))) return zones;
+  }
+  throw new IntegrationError('Too many accessible Cloudflare zones. Scope the token to the zones this website uses.');
+}
+
+export async function testCloudflareToken(token: string) {
+  const { result } = await cloudflare<{ status: string }>(token, '/user/tokens/verify');
+  if (result?.status !== 'active') throw new IntegrationError('The Cloudflare API token is inactive. Replace it in Cloudflare settings.');
 }
 
 async function recordsAt(token: string, zoneId: string, name: string) {
@@ -146,8 +163,8 @@ export async function previewDns(token: string, groups: { zone: Zone; records: D
   return unique.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
-export function dnsPreviewHash(record: IntegrationRecord, preview: DnsChange[]) {
-  return createHash('sha256').update(JSON.stringify([record._id, record.revision, preview])).digest('hex');
+export function dnsPreviewHash(record: IntegrationRecord, preview: DnsChange[], binding = '') {
+  return createHash('sha256').update(JSON.stringify([record._id, record.revision, preview, binding])).digest('hex');
 }
 
 function recordMarker(kind: string, record: DnsRecord) {
@@ -155,8 +172,8 @@ function recordMarker(kind: string, record: DnsRecord) {
   return 'Integration dashboard ' + createHash('sha256').update(key).digest('hex').slice(0, 24);
 }
 
-export async function applyDnsPreview(token: string, record: IntegrationRecord, preview: DnsChange[], approved: string, rememberExisting = false) {
-  if (record.previewHash !== approved || approved !== dnsPreviewHash(record, preview)) {
+export async function applyDnsPreview(token: string, record: IntegrationRecord, preview: DnsChange[], approved: string, rememberExisting = false, binding = '') {
+  if (record.previewHash !== approved || approved !== dnsPreviewHash(record, preview, binding)) {
     throw new IntegrationError('The DNS preview changed. Generate and review a fresh preview.', 409);
   }
   if (preview.some((item) => item.action === 'conflict')) {

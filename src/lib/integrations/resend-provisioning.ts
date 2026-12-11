@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { cloudflareAccess, cloudflareZone } from './cloudflare';
 import { encryptCredential } from './credentials';
-import { previewDns, providerRequest, resolveZone, type DnsRecord } from './dns';
+import { previewDns, providerRequest, type DnsRecord } from './dns';
 import { IntegrationError, credential, renewIntegrationOperation, requireFields, type IntegrationRecord } from './store';
 
 export const resendWebhookPath = '/api/v1/webhooks/resend';
@@ -23,11 +24,8 @@ interface ResendWebhook {
 }
 
 export function resendAccess(record: IntegrationRecord) {
-  requireFields(record, ['sendingDomain', 'from'], ['apiKey', 'cloudflareToken']);
-  return {
-    apiKey: credential(record, 'apiKey'),
-    cloudflareToken: credential(record, 'cloudflareToken'),
-  };
+  requireFields(record, ['sendingDomain', 'from'], ['apiKey']);
+  return credential(record, 'apiKey');
 }
 
 function resend<T>(key: string, path: string, method = 'GET', body?: unknown, idempotencyKey?: string) {
@@ -54,27 +52,28 @@ async function list<T extends { id: string }>(key: string, resource: 'domains' |
   throw new IntegrationError('Could not read all Resend resources. Check the account and try again.');
 }
 
-async function domainZones(record: IntegrationRecord, token: string) {
-  const { sendingDomain, receivingDomain, zoneId } = record.config;
+async function domainZones(record: IntegrationRecord, access: Awaited<ReturnType<typeof cloudflareAccess>>) {
+  const { sendingDomain, receivingDomain, sendingZoneId, receivingZoneId, zoneId } = record.config;
   const requirements = new Map<string, Capability[]>([[sendingDomain, ['sending']]]);
   if (receivingDomain) requirements.set(receivingDomain, [...requirements.get(receivingDomain) ?? [], 'receiving']);
   return Promise.all([...requirements].map(async ([name, capabilities]) => ({
-    name, capabilities, zone: await resolveZone(token, name, zoneId),
+    name, capabilities, zone: access && await cloudflareZone({ ...access, zoneId: zoneId || access.zoneId }, name,
+      name === sendingDomain ? sendingZoneId : receivingZoneId),
   })));
 }
 
 export async function validateResend(record: IntegrationRecord) {
-  const { apiKey, cloudflareToken } = resendAccess(record);
+  const apiKey = resendAccess(record);
+  const access = record.config.dnsMode === 'manual' ? null : await cloudflareAccess(record, false);
   const [zones] = await Promise.all([
-    domainZones(record, cloudflareToken),
+    domainZones(record, access),
     list<ResendDomain>(apiKey, 'domains'),
     record.config.webhookOrigin ? list<ResendWebhook>(apiKey, 'webhooks') : undefined,
   ]);
   // Read the DNS endpoint to verify the token has access to DNS for each zone.
-  await previewDns(cloudflareToken, zones.map(({ name, zone }) => ({
-    zone,
-    records: [{ name, type: 'TXT', content: '' }],
-  })));
+  if (access) await previewDns(access.token, zones.flatMap(({ name, zone }) => zone ? [{
+    zone, records: [{ name, type: 'TXT' as const, content: '' }],
+  }] : []));
 }
 
 export function resendDnsRecord(domain: string, record: ResendDomain['records'][number]): DnsRecord {
@@ -101,9 +100,10 @@ function recordsFor(domain: ResendDomain, capabilities: Capability[]) {
 }
 
 export async function resendDns(record: IntegrationRecord, prepare: boolean) {
-  const { apiKey, cloudflareToken } = resendAccess(record);
+  const apiKey = resendAccess(record);
+  const access = record.config.dnsMode === 'manual' ? null : await cloudflareAccess(record, false);
   const [zones, existing] = await Promise.all([
-    domainZones(record, cloudflareToken),
+    domainZones(record, access),
     list<ResendDomain>(apiKey, 'domains'),
   ]);
   const domains = [];
@@ -134,7 +134,9 @@ export async function resendDns(record: IntegrationRecord, prepare: boolean) {
     }
     domains.push({ domain, zone, records: required.map((item) => resendDnsRecord(name, item)), required });
   }
-  return { domains, changes: await previewDns(cloudflareToken, domains), apiKey, cloudflareToken };
+  const changes = access ? await previewDns(access.token, domains.flatMap(({ zone, records }) => zone ? [{ zone, records }] : []))
+    : domains.flatMap(({ records }) => records.map((item) => ({ ...item, zoneId: '', action: 'add' as const })));
+  return { domains, changes, apiKey, access };
 }
 
 export function resendDomainsVerified(domains: Awaited<ReturnType<typeof resendDns>>['domains']) {

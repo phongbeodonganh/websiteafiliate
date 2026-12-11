@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import Script from "next/script";
 import "./globals.css";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { SettingModel } from "@/lib/db/models";
 import PublicMotion from "@/components/PublicMotion";
+import GoogleAnalyticsNavigation from "@/components/GoogleAnalyticsNavigation";
 import SocialFloatingBar from "@/components/SocialFloatingBar";
 import {
   DEFAULT_DESCRIPTION,
@@ -107,6 +107,9 @@ export default async function RootLayout({
   // those scripts with no nonce and the CSP in proxy.ts blocks them outright.
   const requestHeaders = await headers();
   const nonce = requestHeaders.get('x-nonce') ?? undefined;
+  const pathname = requestHeaders.get('x-site-pathname') ?? '/';
+  const privatePath = /^\/(?:admin|api|insider|blocked|_next)(?:\/|$)/i.test(pathname);
+  const allowAnalytics = requestHeaders.get('sec-gpc') !== '1' && requestHeaders.get('dnt') !== '1';
   const integrations = publicIntegrations(requestHeaders.get('host'));
 
   let sysSettings;
@@ -145,7 +148,7 @@ export default async function RootLayout({
         <meta name="geo.placename" content={geoPlace} />
         <meta name="geo.position" content={`${lat};${lng}`} />
         <meta name="ICBM" content={`${lat}, ${lng}`} />
-        {gscVerification && (
+        {!privatePath && gscVerification && (
           <meta name="google-site-verification" content={gscVerification} />
         )}
         <style dangerouslySetInnerHTML={{
@@ -165,32 +168,13 @@ export default async function RootLayout({
             dangerouslySetInnerHTML={{ __html: safeSchemaJsonld }}
           />
         )}
-        {gaId && (
-          <>
-            <Script
-              id="google-analytics"
-              async
-              nonce={nonce}
-              strategy="afterInteractive"
-              src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}
-            />
-            <Script
-              id="google-analytics-init"
-              nonce={nonce}
-              strategy="afterInteractive"
-              dangerouslySetInnerHTML={{
-                __html: `
-                  window.dataLayer = window.dataLayer || [];
-                  function gtag(){dataLayer.push(arguments);}
-                  gtag('js', new Date());
-                  gtag('config', '${gaId}');
-                `,
-              }}
-            />
-          </>
+        {gaId && allowAnalytics && !privatePath && (
+          // The deferred local script checks browser privacy preferences before loading Google's tag.
+          <script id="site-ga4" defer nonce={nonce} src="/google-analytics.js" data-measurement-id={gaId} />
         )}
       </head>
       <body className="min-h-full flex flex-col font-sans antialiased selection:bg-[#0D766E]/15 selection:text-[#0D766E]">
+        {gaId && allowAnalytics && <GoogleAnalyticsNavigation measurementId={gaId} nonce={nonce} />}
         <PublicMotion />
         <SocialFloatingBar />
         {children}

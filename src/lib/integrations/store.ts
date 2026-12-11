@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, randomUUID } from 'node:crypto';
 import mongoose, { Schema } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongodb';
 import { decryptCredential, encryptCredential } from './credentials';
-import { integrationFields, isDomain, isMailbox, isMeasurementId, isVerificationToken, isZoneId, propertyUrl, searchPropertyId, senderDomain, type IntegrationKind, type IntegrationValues } from './fields';
+import { integrationFields, isDomain, isMailbox, isMeasurementId, isVerificationToken, isZoneId, propertyUrl, searchDnsRecord, searchPropertyId, senderDomain, type IntegrationKind, type IntegrationValues } from './fields';
 
 export type ProvisioningStatus = 'idle' | 'preview' | 'pending' | 'ready' | 'error';
 export interface OAuthFlow {
@@ -35,6 +35,8 @@ export interface GoogleVerification {
   stage: 'preview' | 'approved' | 'dns-saved' | 'verified' | 'connected';
   zoneId: string;
   dnsAction: 'add' | 'keep' | 'conflict';
+  cloudflareVersion?: string;
+  ownershipVerified?: boolean;
 }
 
 export interface IntegrationRecord {
@@ -42,9 +44,12 @@ export interface IntegrationRecord {
   enabled: boolean;
   config: IntegrationValues;
   credentials?: IntegrationValues;
+  sharedServiceAccount?: string;
   reportingEnabled?: boolean;
   trackingEnabled?: boolean;
   verificationEnabled?: boolean;
+  verificationCheck?: { status: 'awaiting' | 'detected' | 'verified' | 'error'; checkedAt: Date };
+  cloudflareCheck?: { zone?: { id: string; name: string }; permissions: string[]; checkedAt: Date };
   ignoreLegacyKey?: boolean;
   grant?: GoogleGrant;
   oauthFlow?: OAuthFlow;
@@ -69,6 +74,8 @@ const schema = new Schema<IntegrationRecord>({
   reportingEnabled: Boolean,
   trackingEnabled: Boolean,
   verificationEnabled: Boolean,
+  verificationCheck: Schema.Types.Mixed,
+  cloudflareCheck: Schema.Types.Mixed,
   ignoreLegacyKey: Boolean,
   grant: { type: Schema.Types.Mixed, select: false },
   oauthFlow: { type: Schema.Types.Mixed, select: false },
@@ -108,7 +115,7 @@ export async function readEnabledIntegration(kind: IntegrationKind, includeCrede
   return query.lean().exec();
 }
 
-export function credential(record: IntegrationRecord, field: string) {
+export function credential(record: Pick<IntegrationRecord, '_id' | 'credentials'>, field: string) {
   const value = record.credentials?.[field];
   if (!value) return '';
   try {
@@ -136,8 +143,8 @@ export function integrationView(record: IntegrationRecord | null, kind: Integrat
 export function parseServiceAccount(value: string): { client_email: string; private_key: string } {
   try {
     const raw = value.startsWith('{') ? value : Buffer.from(value, 'base64').toString('utf8');
-    const { client_email, private_key } = JSON.parse(raw);
-    if (typeof client_email === 'string' && isMailbox(client_email)
+    const { type, client_email, private_key } = JSON.parse(raw);
+    if ((type === undefined || type === 'service_account') && typeof client_email === 'string' && isMailbox(client_email)
       && typeof private_key === 'string' && /^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----\s*$/.test(private_key)) {
       return { client_email, private_key };
     }
@@ -166,6 +173,11 @@ export function cleanConfig(kind: IntegrationKind, config: IntegrationValues) {
   requireFormat('zoneId', isZoneId(values.zoneId ?? ''), 'Enter a 32-character Cloudflare Zone ID.');
   if (values.zoneId) values.zoneId = values.zoneId.toLowerCase();
   if (kind === 'resend') {
+    requireFormat('dnsMode', ['automatic', 'manual'].includes(values.dnsMode), 'Choose automatic or manual DNS.');
+    for (const field of ['sendingZoneId', 'receivingZoneId']) {
+      requireFormat(field, isZoneId(values[field] ?? ''), 'Enter a 32-character Cloudflare Zone ID.');
+      if (values[field]) values[field] = values[field].toLowerCase();
+    }
     for (const field of ['sendingDomain', 'receivingDomain']) {
       if (values[field]) values[field] = values[field].toLowerCase();
       requireFormat(field, isDomain(values[field] ?? ''), 'Enter a valid sending or receiving domain.');
@@ -184,6 +196,9 @@ export function cleanConfig(kind: IntegrationKind, config: IntegrationValues) {
   if (kind === 'search-console') {
     requireFormat('propertyType', ['domain', 'url-prefix'].includes(values.propertyType), 'Select a Search Console property type.');
     requireFormat('method', ['dns', 'meta'].includes(values.method), 'Select a verification method.');
+    if (values.propertyType === 'domain' && values.method === 'meta') {
+      throw new IntegrationError('Use DNS verification for a Domain property.');
+    }
     if (values.property) {
       values.property = values.propertyType === 'domain'
         ? values.property.toLowerCase().replace(/^sc-domain:/, '')
@@ -196,8 +211,24 @@ export function cleanConfig(kind: IntegrationKind, config: IntegrationValues) {
       values.reportingProperty = searchPropertyId(values.reportingProperty);
       if (!values.reportingProperty) throw new IntegrationError('Enter a valid Search Console reporting property.');
     }
-    if (values.token && values.method === 'dns') values.token = values.token.replace(/^google-site-verification=/, '');
-    requireFormat('token', isVerificationToken(values.token ?? ''), 'Enter the verification token from Google.');
+    if (values.method === 'dns') {
+      const type = values.dnsType || 'TXT';
+      if (!['TXT', 'CNAME'].includes(type)) throw new IntegrationError('Select TXT or CNAME.');
+      if (values.dnsName && !/^@$|^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?$/i.test(values.dnsName)) {
+        throw new IntegrationError('Enter the DNS record name Google provided.');
+      }
+      if (values.token && type === 'TXT') values.token = values.token.replace(/^google-site-verification=/, '');
+      requireFormat('token', type === 'TXT' ? isVerificationToken(values.token ?? '') : isDomain((values.token ?? '').replace(/\.$/, '')), 'Enter the DNS record value from Google.');
+      if (values.property && values.token && !searchDnsRecord(values)) {
+        throw new IntegrationError('The DNS record name must be within the property domain.');
+      }
+    } else {
+      if (values.token?.startsWith('<')) {
+        const match = /^<meta\s+(?:name\s*=\s*(["'])google-site-verification\1\s+content\s*=\s*(["'])([\w-]+)\2|content\s*=\s*(["'])([\w-]+)\4\s+name\s*=\s*(["'])google-site-verification\6)\s*\/?\s*>$/i.exec(values.token);
+        values.token = match?.[3] ?? match?.[5] ?? '!';
+      }
+      requireFormat('token', isVerificationToken(values.token ?? ''), 'Paste the Google site verification meta tag or its content value.');
+    }
   }
   if (kind === 'analytics') {
     requireFormat('measurementId', isMeasurementId(values.measurementId ?? ''), 'Enter a valid GA4 Measurement ID.');
@@ -209,7 +240,13 @@ export function cleanConfig(kind: IntegrationKind, config: IntegrationValues) {
 export function cleanCredentials(kind: IntegrationKind, input: unknown) {
   const values = readFields(input, integrationFields[kind].secrets, 24000);
   if (values.serviceAccount) {
-    values.serviceAccount = JSON.stringify(parseServiceAccount(values.serviceAccount));
+    const account = parseServiceAccount(values.serviceAccount);
+    try {
+      if (createPrivateKey(account.private_key).asymmetricKeyType !== 'rsa') throw new Error();
+    } catch {
+      throw new IntegrationError('The Service Account JSON does not contain a valid RSA private key.');
+    }
+    values.serviceAccount = JSON.stringify(account);
   }
   if (values.webhookSecret && !/^whsec_[A-Za-z0-9+/=_-]{12,}$/.test(values.webhookSecret)) {
     throw new IntegrationError('Enter a valid Resend webhook signing secret.');
@@ -230,20 +267,20 @@ type GoogleOptions = Pick<IntegrationRecord, 'reportingEnabled' | 'trackingEnabl
 
 export async function saveIntegration(
   kind: IntegrationKind, revision: string | null, config: unknown, secrets: unknown,
-  clearCredentials: unknown = [], googleOptions?: GoogleOptions,
+  clearCredentials: unknown = [], googleOptions?: GoogleOptions, enable = false,
 ) {
   const previous = await readIntegration(kind, true);
   if ((previous?.revision ?? null) !== revision) throw changed();
   const configPatch = readFields(config, integrationFields[kind].values, 2048);
   const merged = { ...previous?.config, ...configPatch };
   if (kind === 'search-console' && merged.propertyType) {
-    const method = merged.propertyType === 'domain' ? 'dns' : 'meta';
-    if (configPatch.method && configPatch.method !== method) throw new IntegrationError('The verification method must match the property type.');
-    merged.method = method;
+    if (!merged.method || (configPatch.propertyType && configPatch.propertyType !== previous?.config.propertyType && !configPatch.method)) {
+      merged.method = merged.propertyType === 'domain' ? 'dns' : 'meta';
+    }
   }
   const input = cleanConfig(kind, merged);
   const encrypted = { ...previous?.credentials };
-  if (!Array.isArray(clearCredentials) || clearCredentials.some((field) => field !== 'serviceAccount' || !['analytics', 'search-console'].includes(kind))) {
+  if (!Array.isArray(clearCredentials) || clearCredentials.some((field) => field !== 'serviceAccount' || !['analytics', 'search-console', 'google-account'].includes(kind))) {
     throw new IntegrationError('Invalid credentials to remove.');
   }
   for (const field of clearCredentials) delete encrypted[field];
@@ -257,11 +294,12 @@ export async function saveIntegration(
   }
   if (previous && JSON.stringify(input) === JSON.stringify(previous.config)
     && JSON.stringify(encrypted) === JSON.stringify(previous.credentials)
+    && (!enable || previous.enabled)
     && Object.entries(googleOptions ?? {}).every(([key, value]) => previous[key as keyof GoogleOptions] === value)
     && (!clearCredentials.length || previous.ignoreLegacyKey)) return previous;
 
   const update = {
-    config: input, credentials: encrypted, enabled: googleOptions ? previous?.enabled ?? false : false, revision: randomUUID(),
+    config: input, credentials: encrypted, enabled: enable || (googleOptions ? previous?.enabled ?? false : false), revision: randomUUID(),
     ...googleOptions, ...(clearCredentials.length ? { ignoreLegacyKey: true } : {}),
     validation: 'unchecked' as const, provisioning: 'idle' as const, lastValidatedAt: null, lastError: '',
   };
@@ -278,9 +316,19 @@ export async function saveIntegration(
       delete encrypted.refreshToken;
       delete encrypted.accessToken;
     }
+    const resetVerification = kind === 'search-console' && (
+      ['propertyType', 'property', 'method', 'token', 'dnsType', 'dnsName'].some((name) => input[name] !== previous.config[name])
+      || googleOptions?.verificationEnabled !== undefined
+        && googleOptions.verificationEnabled !== (previous.verificationEnabled ?? (previous.enabled && Boolean(previous.config.token)))
+    );
     const result = await IntegrationModel.updateOne(
       { _id: kind, revision, ...unlocked() },
-      { $set: update, $unset: { previewHash: '', operation: '', ...(kind === 'google-account' ? { oauthFlow: '' } : {}), ...(resetGrant ? { grant: '' } : {}) } },
+      { $set: update, $unset: {
+        previewHash: '', operation: '',
+        ...(kind === 'cloudflare' ? { cloudflareCheck: '' } : {}),
+        ...(resetVerification ? { verificationCheck: '', googleVerification: '' } : {}),
+        ...(kind === 'google-account' ? { oauthFlow: '' } : {}), ...(resetGrant ? { grant: '' } : {}),
+      } },
     ).exec();
     if (!result.matchedCount) throw changed();
   }

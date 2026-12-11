@@ -1,4 +1,5 @@
-import { applyDnsPreview, dnsPreviewHash } from './dns';
+import { writeCloudflarePreview } from './cloudflare';
+import { dnsPreviewHash } from './dns';
 import { provisionResendWebhook, requestResendVerification, resendDns, resendDomainsVerified, validateResend } from './resend-provisioning';
 import { IntegrationError, type IntegrationRecord } from './store';
 
@@ -22,15 +23,19 @@ export async function runResendAction(
     throw new IntegrationError('Review and confirm the current DNS preview before provisioning.', 409);
   }
 
-  const { domains, changes, apiKey, cloudflareToken } = await resendDns(record, action === 'preview');
+  const { domains, changes, apiKey, access } = await resendDns(record, action === 'preview');
+  const binding = access?.version ?? 'manual';
   if (action === 'preview') {
-    const hash = dnsPreviewHash(record, changes);
+    const hash = dnsPreviewHash(record, changes, binding);
     await update({ provisioning: 'preview', previewHash: hash, lastError: '' });
-    return { changes, approval: hash };
+    return { changes, approval: hash, manual: !access };
   }
 
   if (action === 'provision') {
-    await applyDnsPreview(cloudflareToken, record, changes, approval);
+    if (access) await writeCloudflarePreview(access, record, changes, approval);
+    else if (dnsPreviewHash(record, changes, binding) !== approval) {
+      throw new IntegrationError('The DNS preview changed. Review and copy the current records.', 409);
+    }
     const credentials = await provisionResendWebhook(record, apiKey, true);
     await update({ credentials, provisioning: 'pending', previewHash: '', lastError: '' });
     await requestResendVerification(record, apiKey, domains);
@@ -38,7 +43,7 @@ export async function runResendAction(
     return;
   }
 
-  if (changes.some(({ action: change }) => change !== 'keep') || !resendDomainsVerified(domains)) {
+  if ((access && changes.some(({ action: change }) => change !== 'keep')) || !resendDomainsVerified(domains)) {
     if (action === 'enable') throw new IntegrationError('Apply the required DNS records and wait for Resend to verify the configured domains.');
     await update({ provisioning: 'pending', lastError: '' });
     return;

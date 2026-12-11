@@ -151,7 +151,7 @@
 
 .actionPair > :focus-visible { position: relative; z-index: 1; }
 
-.info, .panel button[aria-haspopup='dialog'] {
+.info, .panel button[aria-haspopup='dialog']:not([data-setup-guide]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -294,7 +294,7 @@
   .fieldGrid { grid-template-columns: minmax(0, 1fr); }
   .input { font-size: var(--text-base); min-height: calc(var(--spacing) * 10); }
   .button, .primary, .toggle, .disclosure > summary { min-height: calc(var(--spacing) * 10); }
-  .info, .panel button[aria-haspopup='dialog'] { width: calc(var(--spacing) * 9); height: calc(var(--spacing) * 9); }
+  .info, .panel button[aria-haspopup='dialog']:not([data-setup-guide]) { width: calc(var(--spacing) * 9); height: calc(var(--spacing) * 9); }
   .actionPair > .info { height: auto; }
   .heading .button svg { display: none; }
 }

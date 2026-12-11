@@ -43,7 +43,7 @@ export const issues = {
   },
   stream: {
     guide: 'analytics', title: ['No matching GA4 web data stream', 'Không tìm thấy luồng dữ liệu web GA4 phù hợp'],
-    body: ['Check you can open the GA4 property. Under Admin → Data streams, create or check its Web stream for the configured public website. Refresh properties here. If discovery remains unavailable, enter the IDs manually under Advanced Analytics settings.', 'Kiểm tra bạn mở được property GA4. Tại Admin → Data streams, tạo hoặc kiểm tra luồng Web cho URL công khai đã cấu hình. Làm mới property tại đây. Nếu vẫn không tự tìm được, nhập các ID tại Advanced Analytics settings.'],
+    body: ['Check that you can open the GA4 property and that its Web stream uses the public website URL. Refresh properties here, or enter the numeric Property ID under Analytics Reporting. Add the G- Measurement ID under website tracking if you want to collect visits.', 'Kiểm tra bạn mở được property GA4 và luồng Web dùng đúng URL công khai. Làm mới property tại đây, hoặc nhập Property ID dạng số trong Analytics Reporting. Nhập Measurement ID dạng G- ở phần theo dõi website nếu muốn ghi nhận lượt truy cập.'],
   },
   searchAccess: {
     guide: 'search', title: ['Search Console property missing or inaccessible', 'Thiếu property Search Console hoặc quyền truy cập'],

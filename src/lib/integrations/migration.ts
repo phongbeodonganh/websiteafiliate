@@ -4,7 +4,7 @@ import { SettingModel } from '@/lib/db/models';
 import { normalizeSiteUrl } from '@/lib/seo';
 import { encryptCredential } from './credentials';
 import { propertyUrl, searchPropertyId, senderDomain, type IntegrationKind, type IntegrationValues } from './fields';
-import { cleanConfig, cleanCredentials, IntegrationError, IntegrationModel } from './store';
+import { cleanConfig, cleanCredentials, credential, IntegrationError, IntegrationModel } from './store';
 
 interface LegacyIntegration {
   kind: IntegrationKind;
@@ -17,6 +17,7 @@ export async function migrateLegacyIntegrations(env: Record<string, string | und
   const settings = await SettingModel.findOne().select('googleAnalyticsId googleSiteVerification canonicalUrl').lean().exec();
   const get = (name: string) => env[name]?.trim() ?? '';
   const resendKey = get('RESEND_API');
+  const cloudflareToken = get('CLOUDFLARE_API_TOKEN');
   const serviceAccount = get('GOOGLE_SERVICE_ACCOUNT_JSON');
   const reportProperty = get('GSC_SITE_URL');
   const propertyId = get('GA4_PROPERTY_ID');
@@ -42,9 +43,16 @@ export async function migrateLegacyIntegrations(env: Record<string, string | und
       credentials: {
         apiKey: resendKey,
         webhookSecret,
-        cloudflareToken: get('CLOUDFLARE_API_TOKEN'),
       },
     });
+  }
+
+  if (cloudflareToken && !await IntegrationModel.exists({ _id: 'cloudflare' })) {
+    const providers = await IntegrationModel.find({ _id: { $in: ['resend', 'search-console'] } }).select('+credentials').lean().exec();
+    // The admin can choose among different legacy credentials without losing their current bindings.
+    if (providers.every((record) => !record.credentials?.cloudflareToken || credential(record, 'cloudflareToken') === cloudflareToken)) {
+      legacy.push({ kind: 'cloudflare', config: {}, credentials: { apiToken: cloudflareToken } });
+    }
   }
 
   if (verification || (reportProperty && serviceAccount)) {

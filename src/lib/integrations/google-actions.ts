@@ -1,17 +1,18 @@
 import { createAnalyticsReport, createSearchReport } from '@/lib/google/auth';
-import { applyDnsPreview, dnsPreviewHash, previewDns, resolveZone } from './dns';
+import { cloudflareAccess, cloudflareZone, writeCloudflarePreview } from './cloudflare';
+import { dnsPreviewHash, previewDns } from './dns';
+import { searchDnsRecord } from './fields';
 import type { IntegrationAction, UpdateIntegration } from './resend-actions';
-import { IntegrationError, credential, requireFields, type IntegrationRecord } from './store';
+import { IntegrationError, requireFields, type IntegrationRecord } from './store';
 
 async function googleDns(record: IntegrationRecord) {
-  requireFields(record, ['property', 'token'], ['cloudflareToken']);
-  const token = credential(record, 'cloudflareToken');
-  const zone = await resolveZone(token, record.config.property, record.config.zoneId);
-  const changes = await previewDns(token, [{
-    zone,
-    records: [{ name: record.config.property, type: 'TXT', content: 'google-site-verification=' + record.config.token }],
-  }]);
-  return { token, changes };
+  const dns = searchDnsRecord(record.config);
+  if (!dns) throw new IntegrationError('Save a DNS verification record first.');
+  const access = await cloudflareAccess(record);
+  if (!access) throw new IntegrationError('Configure Cloudflare first.');
+  const zone = await cloudflareZone(access, dns.name, record.config.zoneId);
+  const changes = await previewDns(access.token, [{ zone, records: [dns] }]);
+  return { ...access, changes };
 }
 
 async function validateGoogle(record: IntegrationRecord) {
@@ -56,13 +57,14 @@ export async function runGoogleAction(
   if (action === 'preview' || action === 'provision') {
     if (!dns) throw new IntegrationError('DNS provisioning applies to Search Console Domain properties with a verification token.');
     if (record.validation !== 'valid') throw new IntegrationError('Validate the configuration before provisioning DNS.');
-    const { token, changes } = await googleDns(record);
+    const access = await googleDns(record);
+    const { changes, version } = access;
     if (action === 'preview') {
-      const hash = dnsPreviewHash(record, changes);
+      const hash = dnsPreviewHash(record, changes, version);
       await update({ provisioning: 'preview', previewHash: hash, lastError: '' });
       return { changes, approval: hash };
     }
-    await applyDnsPreview(token, record, changes, approval);
+    await writeCloudflarePreview(access, record, changes, approval);
     await update({ provisioning: 'ready', previewHash: '', lastError: '' });
     return;
   }

@@ -2,18 +2,19 @@
 
 import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
-import { Info, Mail, RefreshCw } from 'lucide-react';
+import { Cloud, Info, Mail, RefreshCw } from 'lucide-react';
 import { cmsFetch, type CmsFetchResult } from '@/lib/cms-fetch';
 import { isDomain, isMailbox, propertyUrl, senderDomain } from '@/lib/integrations/fields';
-import type { DnsChange } from '@/lib/integrations/dns';
 import type { IntegrationAction } from '@/lib/integrations/resend-actions';
 import type { integrationView } from '@/lib/integrations/store';
 import { actionHelp, fieldHelp, type IntegrationHelp } from './integration-help';
 import GoogleInsightsPanel from './GoogleInsightsPanel';
+import { CanonicalSettingsLink, GoogleHelpButton } from './GoogleSetupHelp';
+import { CloudflareDependency, ZoneChoice, type CloudflareView } from './CloudflareDependency';
+import { DnsRecords, type DnsPreviewData } from './IntegrationDnsRecords';
 import styles from './IntegrationsPanel.module.css';
 
 type View = ReturnType<typeof integrationView>;
-type Preview = { changes: DnsChange[]; approval: string };
 type Action = IntegrationAction | 'save';
 type Toast = (type: 'success' | 'error', message: string) => void;
 
@@ -30,7 +31,7 @@ const actionMessages: Record<Action, string> = {
 };
 
 function request<T>(method: 'GET' | 'POST', body?: unknown, signal?: AbortSignal) {
-  return cmsFetch<T>(endpoint, { method, token: localStorage.getItem('token'), body, signal });
+  return cmsFetch<T>(endpoint, { method, token: localStorage.getItem('token'), body, signal, useServerMessage: true });
 }
 
 function InfoButton({ label, help }: { label: string; help: IntegrationHelp }) {
@@ -139,58 +140,109 @@ function FieldGroup({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-function DnsPreview({ preview, onConfirm, help }: { preview: Preview; onConfirm: () => void; help: IntegrationHelp }) {
+function DnsPreview({ preview, onConfirm, help }: { preview: DnsPreviewData; onConfirm: () => void; help: IntegrationHelp }) {
   const conflicts = preview.changes.some(({ action }) => action === 'conflict');
-  return (
-    <div className={`${styles.notice} space-y-3`}>
-      <h4 className="text-sm font-semibold">DNS change preview</h4>
-      <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="DNS records">
-        <table className={`${styles.previewTable} w-full text-left text-xs`}>
-          <thead className={styles.muted}>
-            <tr>{['Action', 'Type', 'DNS name', 'Value', 'Priority'].map((label) => <th key={label}>{label}</th>)}</tr>
-          </thead>
-          <tbody>
-            {preview.changes.map((change, index) => (
-              <tr key={change.zoneId + change.name + change.type + index}>
-                <td className={`font-medium capitalize ${change.action === 'conflict' ? styles.error : styles.accent}`}>{change.action}</td>
-                <td>{change.type}</td>
-                <td className={`${styles.dnsName} font-mono`}>{change.name}</td>
-                <td className={`${styles.dnsValue} font-mono`}>{change.content}</td>
-                <td>{change.priority ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {conflicts
-        ? <p className={`${styles.error} text-sm`}>Review the conflicting records in Cloudflare. Generate a new preview after resolving them.</p>
-        : <InfoAction type="button" className={styles.primary} label="Confirm and provision" help={help} onClick={onConfirm} />}
-    </div>
-  );
+  return <div className={styles.notice + ' space-y-3'}>
+    <h4 className="text-sm font-semibold">{preview.manual ? 'DNS records to add manually' : 'DNS change preview'}</h4>
+    <DnsRecords records={preview.changes} showAction={!preview.manual} />
+    {conflicts
+      ? <p className={styles.error + ' text-sm'}>Review the conflicting records in Cloudflare. Generate a new preview after resolving them.</p>
+      : <InfoAction type="button" className={styles.primary} label={preview.manual ? 'I added the records. Verify in Resend' : 'Confirm and provision'} help={help} onClick={onConfirm} />}
+  </div>;
 }
 
 function validateInput(config: Record<string, string>, credentials: Record<string, string>, view: View) {
   const has = (name: string) => Boolean(credentials[name] || view.credentials[name]);
-  const cloudflareOnly = has('cloudflareToken') && !has('apiKey')
-    && !config.sendingDomain && !config.receivingDomain && !config.from && !config.webhookOrigin && !credentials.webhookSecret;
-  if (cloudflareOnly) return;
   if (!isDomain(config.sendingDomain)) return 'Enter a valid sending domain.';
   if (config.receivingDomain && !isDomain(config.receivingDomain)) return 'Enter a valid receiving domain or leave it blank.';
   if (senderDomain(config.from) !== config.sendingDomain.toLowerCase()) return 'Use a sender email address on the sending domain.';
   if (config.webhookOrigin && !propertyUrl(config.webhookOrigin, true)) return 'Enter the public HTTPS site origin for the webhook.';
-  if (!has('apiKey') || !has('cloudflareToken')) return 'Enter both the Resend API key and Cloudflare API token.';
+  if (!has('apiKey')) return 'Enter the Resend API key.';
   if (config.replyTo && !isMailbox(config.replyTo)) return 'Enter a valid reply-to email address.';
 }
 
-function EmailSettings({ view, onSaved, onToast, refresh }: {
+function CloudflareSettings({ view, onSaved, onToast, refresh }: {
+  view: CloudflareView; onSaved: (view: CloudflareView) => void; onToast: Toast; refresh: () => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const tokenForm = useRef<HTMLFormElement>(null);
+  const sourceNames = { resend: 'Resend', 'search-console': 'Search Console', environment: 'Server environment' };
+  const status = view.conflict.length ? 'Credential conflict' : view.validation === 'error' ? 'Connection test failed'
+    : view.connected ? 'Connected' : view.configured ? 'Token available' : 'Disconnected';
+
+  async function run(action: string, payload: object = {}) {
+    setPending(true);
+    setMessage('');
+    const result = await request<{ integration: CloudflareView }>('POST', { kind: 'cloudflare', revision: view.revision, action, ...payload });
+    if (result.ok) {
+      onSaved(result.data.integration);
+      tokenForm.current?.reset();
+      onToast('success', action === 'validate' ? 'Cloudflare can read the zone and DNS records.' : 'Cloudflare settings updated.');
+    } else {
+      setMessage(result.message);
+      await refresh();
+    }
+    setPending(false);
+  }
+
+  return <section id="cloudflare-settings" tabIndex={-1} aria-labelledby="cloudflare-heading">
+    <header className={`${styles.providerHeading} flex flex-wrap items-center justify-between gap-2`}>
+      <h3 id="cloudflare-heading" className="flex items-center gap-2 text-base"><Cloud size={17} className={styles.accent} aria-hidden /> Cloudflare</h3>
+      <GoogleHelpButton guide="cloudflare" values={{ domain: view.defaultDomain }} setup dialogClassName={styles.guideDialog} />
+    </header>
+    <form ref={tokenForm} onSubmit={(event) => {
+      event.preventDefault();
+      const apiToken = String(new FormData(event.currentTarget).get('apiToken') ?? '').trim();
+      void run('save', { credentials: { apiToken } });
+    }}>
+      <fieldset disabled={pending || view.busy} className="min-w-0">
+        <FieldGroup title="Shared DNS credentials">
+          <Field name="apiToken" label="Cloudflare API token" help={fieldHelp.cloudflareToken} secret stored={view.credentials.apiToken} />
+          <div className={`${styles.muted} space-y-1 text-sm`}>
+            <p role="status">{pending ? 'Working…' : status}</p>
+            <p>{view.defaultDomain ? `Default domain ${view.defaultDomain}` : 'Set the default domain in Website Configuration.'}</p>
+            {view.zone && <p className="break-words">Resolved zone {view.zone.name} · {view.zone.id}</p>}
+            {view.permissions.length > 0 && <p>Confirmed permissions {view.permissions.join(', ')}. DNS Edit is checked when applying records.</p>}
+            {view.lastSuccessfulTest && <p>Last successful test {new Date(view.lastSuccessfulTest).toLocaleString()}</p>}
+          </div>
+          {view.legacy && <div className={`${styles.notice} col-span-full space-y-2 text-sm`}>
+            <p>{view.conflict.length
+              ? 'Different Cloudflare credentials were found. Choose a credential for Resend and Search Console, or save a token that covers both. Each integration can use its previous credential until you make a choice.'
+              : 'Use the existing deployment token for the shared Cloudflare connection.'}</p>
+            <div className="flex flex-wrap gap-2">
+              {view.legacySources.map((source) => <button key={source} type="button" className={styles.button}
+                onClick={() => void run('select-legacy', { source })}>Use {sourceNames[source]} credential</button>)}
+            </div>
+          </div>}
+        </FieldGroup>
+        <div className={`${styles.footer} space-y-2`}>
+          {(message || view.lastError) && <p role="alert" className={styles.error}>{message || view.lastError}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={styles.primary}>{view.credentials.apiToken ? 'Replace API token' : 'Save API token'}</button>
+            <button type="button" className={styles.button} disabled={!view.revision || !view.configured} onClick={() => void run('validate')}>Test Cloudflare connection</button>
+            {view.revision && view.configured && <button type="button" className={styles.button} onClick={() => {
+              if (window.confirm('Disconnect shared Cloudflare access for Resend and Search Console? Existing DNS records stay in place.')) {
+                void run('disable', { confirm: true });
+              }
+            }}>Disconnect Cloudflare</button>}
+          </div>
+        </div>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function EmailSettings({ view, onSaved, onToast, refresh, cloudflare }: {
   view: View;
   onSaved: (view: View) => void;
   onToast: Toast;
   refresh: () => Promise<void>;
+  cloudflare?: CloudflareView;
 }) {
   const { config, credentials, enabled, revision } = view;
   const kind = 'resend';
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<DnsPreviewData | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
@@ -205,7 +257,7 @@ function EmailSettings({ view, onSaved, onToast, refresh }: {
   async function run(action: Action, payload: object = {}) {
     setPending(action);
     setError('');
-    const result = await request<{ integration: View; preview?: Preview }>('POST', { kind, revision, action, ...payload });
+    const result = await request<{ integration: View; preview?: DnsPreviewData }>('POST', { kind, revision, action, ...payload });
     if (result.ok) {
       setDirty(false);
       setPreview(result.data.preview ?? null);
@@ -242,22 +294,20 @@ function EmailSettings({ view, onSaved, onToast, refresh }: {
       <header className={`${styles.providerHeading} flex flex-wrap items-center justify-between gap-x-4 gap-y-2`}>
         <div className="min-w-0">
           <h3 id={kind + '-heading'} className="flex items-center gap-2 text-base">
-            <Mail size={17} className={`${styles.accent} shrink-0`} aria-hidden /> Resend and Cloudflare
+            <Mail size={17} className={`${styles.accent} shrink-0`} aria-hidden /> Resend
           </h3>
-          <p className={`${styles.muted} mt-1 text-sm`}>Manage Insider email and the Cloudflare connection shared by Search Console.</p>
+          <p className={`${styles.muted} mt-1 text-sm`}>Manage Insider email, sending domains, and webhooks.</p>
         </div>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm" aria-live="polite">
           <span className={failed ? styles.error : enabled ? styles.success : styles.muted}>{status}</span>
           {view.lastValidatedAt && <p className={`${styles.muted} text-xs`}>Last validated {new Date(view.lastValidatedAt).toLocaleString()}</p>}
+          <GoogleHelpButton guide="resend" values={{}} setup dialogClassName={styles.guideDialog} />
         </div>
       </header>
       <form onSubmit={save} onChange={() => { setDirty(true); setPreview(null); setError(''); }}>
         <fieldset disabled={Boolean(pending) || view.busy} className="min-w-0">
           <FieldGroup title="Credentials">
             <Field name="secret.apiKey" label="Resend API key" help={fieldHelp.resendKey} secret stored={hasSecret('apiKey')} />
-            <Field name="secret.cloudflareToken" label="Cloudflare API token" help={fieldHelp.cloudflareToken} secret stored={hasSecret('cloudflareToken')} required />
-            <Field name="zoneId" label="Cloudflare Zone ID" help={fieldHelp.zoneId} value={value('zoneId')} optional />
-            {!hasSecret('apiKey') && <p className={`${styles.muted} col-span-full text-sm`}>For Search Console DNS verification, you can save just the Cloudflare token. Use a token with Zone Read and DNS Edit for your domain.</p>}
           </FieldGroup>
           <FieldGroup title="Email settings">
             <Field name="sendingDomain" label="Sending domain" help={fieldHelp.sendingDomain} value={value('sendingDomain')} placeholder="example.com" />
@@ -265,6 +315,23 @@ function EmailSettings({ view, onSaved, onToast, refresh }: {
             <Field name="from" label="Sender identity" help={fieldHelp.sender} value={value('from')} placeholder="Insider <insider@example.com>" />
             <Field name="replyTo" label="Reply-to email" help={fieldHelp.replyTo} value={value('replyTo')} placeholder="support@example.com" optional />
             <Field name="siteName" label="Email display name" help={fieldHelp.siteName} value={value('siteName')} optional />
+          </FieldGroup>
+          <FieldGroup title="DNS">
+            <div className="col-span-full"><CloudflareDependency cloudflare={cloudflare} /></div>
+            <label className="space-y-1 text-sm">
+              <span>DNS management</span>
+              <select name="dnsMode" className={styles.input} defaultValue={value('dnsMode') || 'automatic'}>
+                <option value="automatic">Use Cloudflare when connected</option>
+                <option value="manual">Add DNS records manually</option>
+              </select>
+            </label>
+            {(cloudflare?.configured || config.sendingZoneId || config.receivingZoneId) && <details className={styles.disclosure}>
+              <summary>Choose Cloudflare zones</summary>
+              <div className="space-y-3">
+                <ZoneChoice name="sendingZoneId" label="Sending DNS zone" value={config.sendingZoneId} />
+                <ZoneChoice name="receivingZoneId" label="Receiving DNS zone" value={config.receivingZoneId} />
+              </div>
+            </details>}
           </FieldGroup>
           <FieldGroup title="Webhook">
             <Field name="webhookOrigin" label="Webhook site origin" help={fieldHelp.webhookOrigin} value={value('webhookOrigin')} placeholder="https://example.com" optional />
@@ -297,6 +364,7 @@ function EmailSettings({ view, onSaved, onToast, refresh }: {
 
 export default function IntegrationsPanel({ onToast }: { onToast: Toast }) {
   const [items, setItems] = useState<View[] | null>(null);
+  const cloudflare = items?.find((view): view is CloudflareView => view.kind === 'cloudflare' && 'configured' in view);
   const [loadError, setLoadError] = useState('');
 
   function updateList(result: CmsFetchResult<View[]>) {
@@ -333,12 +401,17 @@ export default function IntegrationsPanel({ onToast }: { onToast: Toast }) {
             <RefreshCw size={14} aria-hidden /> Refresh status
           </InfoAction>
         </div>
-        <p className={`${styles.muted} text-sm`}>Manage email, site verification, and Google Analytics.</p>
+        <p className={`${styles.muted} text-sm`}>Manage website settings, DNS, email, site verification, and Google Analytics.</p>
         {loadError && <p role="alert" className={`${styles.error} text-sm`}>{loadError}</p>}
         {!items && !loadError && <p role="status" className={`${styles.muted} text-sm`}>Loading integrations…</p>}
       </header>
-      <GoogleInsightsPanel onToast={onToast} />
-      {items?.filter((view) => view.kind === 'resend').map((view) => <EmailSettings key={view.kind + ':' + view.revision} view={view} onSaved={update} refresh={load} onToast={onToast} />)}
+      <div className={`${styles.footer} flex flex-wrap items-center justify-between gap-2`}>
+        <h3 className="text-sm font-semibold">Website Configuration</h3>
+        <CanonicalSettingsLink />
+      </div>
+      {cloudflare && <CloudflareSettings view={cloudflare} onSaved={update} onToast={onToast} refresh={load} />}
+      {items?.filter((view) => view.kind === 'resend').map((view) => <EmailSettings key={view.kind + ':' + view.revision} view={view} onSaved={update} refresh={load} onToast={onToast} cloudflare={cloudflare} />)}
+      <GoogleInsightsPanel onToast={onToast} cloudflare={cloudflare} />
     </div>
   );
 }

@@ -29,6 +29,7 @@ export function proxy(request: NextRequest) {
   ].join('; ');
 
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-site-pathname', request.nextUrl.pathname);
   // TEMP LOAD TEST: restore with the nonce generation/policy above.
   // requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('Content-Security-Policy', csp);
