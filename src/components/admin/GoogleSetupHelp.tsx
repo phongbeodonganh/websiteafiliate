@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, Info, X } from 'lucide-react';
 import Link from 'next/link';
 import {
-  apiCards, canonicalSettingsHref, guides, oauthCopy, resources, reviewed, scopeRows,
+  apiCards, canonicalSettingsHref, guides, oauthAddress, oauthCopy, resources, reviewed, scopeRows,
   type Guide, type GuideId, type GuideValue, type Language, type LocalText,
 } from './google-setup-content';
 import { issues, type Issue } from './google-setup-troubleshooting';
@@ -51,6 +51,7 @@ const link = 'font-medium text-amber-800 underline decoration-amber-500/60 under
 const card = 'rounded-xl border border-slate-200 p-3 dark:border-slate-700';
 const sectionHeading = 'font-semibold text-slate-950 dark:text-white';
 const selectText = (language: Language, content: LocalText) => content[language === 'vi' ? 1 : 0];
+const prerequisites: LocalText = ['What you need', 'Bạn cần chuẩn bị'];
 
 function OfficialLink({ resource }: { resource: Resource }) {
   const [label, url] = resources[resource];
@@ -86,12 +87,13 @@ export function CanonicalSettingsLink({ language = 'en' }: { language?: Language
   </Link>;
 }
 
-export function GoogleHelpButton({ guide, values, issue, onCredentials, troubleshooting = false }: {
+export function GoogleHelpButton({ guide, values, issue, onCredentials, troubleshooting = false, dialogClassName }: {
   guide: GuideId;
   values: GoogleGuideValues;
   issue?: Issue;
   onCredentials?: () => void;
   troubleshooting?: boolean;
+  dialogClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -103,7 +105,7 @@ export function GoogleHelpButton({ guide, values, issue, onCredentials, troubles
       <Info aria-hidden size={15} />
     </button>
     {open && createPortal(
-      <GuideDialog guide={guide} values={values} issue={issue} onClose={(focusCredentials) => {
+      <GuideDialog guide={guide} values={values} issue={issue} className={dialogClassName} onClose={(focusCredentials) => {
         setOpen(false);
         if (focusCredentials && onCredentials) onCredentials();
         else trigger.current?.focus();
@@ -112,12 +114,13 @@ export function GoogleHelpButton({ guide, values, issue, onCredentials, troubles
   </>;
 }
 
-function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
+function GuideDialog({ guide, values, issue, onClose, canFocusCredentials, className }: {
   guide: GuideId;
   values: GoogleGuideValues;
   issue?: Issue;
   onClose: (focusCredentials: boolean) => void;
   canFocusCredentials: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -133,7 +136,7 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
   const t = (content: LocalText) => selectText(language, content);
   const selectedGuide: Guide = guides[guide];
   const showCanonicalHelp = ['canonical', 'redirect', 'analytics', 'search', 'ownership', 'cloudflare'].includes(guide);
-  const contextualIssues = Object.entries(issues).filter(([key, item]) => key !== issue && item.guide === guide);
+  const contextualIssues = Object.entries(issues).filter(([key, item]) => key !== issue && (key !== 'base' || !values.baseError) && item.guide === guide);
   const personal = mode === 'personal';
 
   useEffect(() => {
@@ -166,13 +169,16 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
 
   function connectionAddresses() {
     return <>
-      <p>{t(['The Application Base URL is the trusted origin where this deployment receives requests. Use APP_BASE_URL in your hosting environment to set it explicitly. Existing production installs can use their configured public website address as the deployment origin.', 'URL gốc của ứng dụng là địa chỉ tin cậy nơi bản triển khai nhận yêu cầu. Dùng APP_BASE_URL trong môi trường lưu trữ để đặt rõ ràng. Bản production hiện có có thể dùng địa chỉ công khai đã cấu hình làm địa chỉ triển khai.'])}</p>
-      <p>{t(['In local development, set APP_BASE_URL to your localhost origin and port. Keep the Canonical Website URL set to your public site for SEO and property discovery.', 'Khi chạy cục bộ, đặt APP_BASE_URL theo địa chỉ và cổng localhost. Giữ URL chính thức trỏ đến trang công khai để phục vụ SEO và tìm property.'])}</p>
-      {values.baseError && <div className={card}>
+      {values.baseError && issue !== 'base' && <div className={card}>
         <p className={sectionHeading}>{t(issues.base.title)}</p>
-        {values.baseError === 'invalid' && <p>{t(['The configured APP_BASE_URL is invalid.', 'APP_BASE_URL đã cấu hình không hợp lệ.'])}</p>}
-        <p>{t(issues.base.body)}</p>
+        <p>{values.baseError === 'invalid'
+          ? t(['The current APP_BASE_URL is invalid, so the callback is unavailable.', 'APP_BASE_URL hiện không hợp lệ nên chưa có URI chuyển hướng.'])
+          : t(['Set APP_BASE_URL to generate the callback for this deployment.', 'Hãy đặt APP_BASE_URL để tạo URI chuyển hướng cho bản triển khai này.'])}</p>
       </div>}
+      <p>{t(oauthAddress.purpose)}</p>
+      <p><strong>{t(prerequisites)}.</strong> {t(oauthAddress.requires)}</p>
+      <ol className="list-decimal space-y-2 ps-5">{oauthAddress.steps.map((line) => <li key={line[0]}>{t(line)}</li>)}</ol>
+      <p>{t(oauthAddress.canonical)}</p>
     </>;
   }
 
@@ -195,7 +201,12 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
   }
 
   const oauthGuide = <>
-    {step(1, oauthCopy.choose, <>
+    {step(1, oauthAddress.title, <>
+      {valuesBlock(['base', 'canonical'])}
+      {connectionAddresses()}
+      {!values.canonical && <CanonicalSettingsLink language={language} />}
+    </>)}
+    {step(2, oauthCopy.choose, <>
       <fieldset className="flex flex-wrap gap-2">
         <legend className="sr-only">{t(oauthCopy.choose)}</legend>
         {(['personal', 'external'] as const).map((option) => <label key={option}
@@ -215,7 +226,13 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
         <ol className="list-decimal space-y-2 ps-5">{oauthCopy.externalSteps.map((line) => <li key={line[0]}>{t(line)}</li>)}</ol>
       </>}
     </>)}
-    {step(2, oauthCopy.apis, <>
+    {step(3, oauthCopy.credentials, <>
+      <p>{t(personal ? oauthCopy.personalClient : oauthCopy.externalClient)}</p>
+      <OfficialLink resource="clients" />
+      {valuesBlock(['name', 'redirect'])}
+      <p>{t(oauthCopy.origins)}</p>
+    </>)}
+    {step(4, oauthCopy.apis, <>
       <p>{t(oauthCopy.apisIntro)}</p>
       <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
         <legend className="mb-2 font-medium">{t(['What do you want to set up?', 'Bạn muốn thiết lập gì?'])}</legend>
@@ -245,28 +262,20 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
         </li>)}</ul>
       </details>}
     </>)}
-    {step(3, oauthCopy.credentials, <>
-      <p>{t(personal ? oauthCopy.personalClient : oauthCopy.externalClient)}</p>
-      <OfficialLink resource="clients" />
-      {valuesBlock(['name', 'redirect'])}
-      <p>{t(oauthCopy.origins)}</p>
-      {!values.redirect && connectionAddresses()}
-      {!values.canonical && !values.redirect && <CanonicalSettingsLink language={language} />}
-    </>)}
-    {step(4, oauthCopy.save, <>
+    {step(5, oauthCopy.save, <>
       <p>{t(oauthCopy.saveBody)}</p>
       {canFocusCredentials && <button type="button" className={button} onClick={() => close(true)}>
         {t(['Go to Client ID', 'Đi đến Client ID'])}
       </button>}
     </>)}
-    {step(5, oauthCopy.connect, <>
+    {step(6, oauthCopy.connect, <>
       <p>{t(oauthCopy.connectBody)}</p>
       {personal && <p>{t(oauthCopy.connectPersonal)}</p>}
     </>)}
   </>;
 
   return <dialog ref={ref} lang={language} aria-labelledby={title}
-    className="m-auto max-h-[calc(100dvh_-_1.5rem)] w-[calc(100%_-_1.5rem)] max-w-3xl overflow-auto overscroll-contain rounded-2xl border border-slate-300 bg-white text-slate-800 shadow-2xl backdrop:bg-black/65 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+    className={`m-auto max-h-[calc(100dvh_-_1.5rem)] w-[calc(100%_-_1.5rem)] max-w-3xl overflow-auto overscroll-contain rounded-2xl border border-slate-300 bg-white text-slate-800 shadow-2xl backdrop:bg-black/65 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 ${className ?? ''}`}
     onClose={() => onClose(customFocus.current)}>
     <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
       <h2 id={title} className={'min-w-0 break-words text-base sm:text-lg ' + sectionHeading}>
@@ -289,6 +298,7 @@ function GuideDialog({ guide, values, issue, onClose, canFocusCredentials }: {
         {issue === 'redirect' && <OfficialLink resource="clients" />}
       </section>}
       {selectedGuide.intro && <p>{t(selectedGuide.intro)}</p>}
+      {selectedGuide.requires && <p><strong>{t(prerequisites)}.</strong> {t(selectedGuide.requires)}</p>}
       {selectedGuide.values && valuesBlock(selectedGuide.values)}
       {guide === 'redirect' && <>{!issue && <OfficialLink resource="clients" />}{connectionAddresses()}</>}
       {showCanonicalHelp && (guide === 'canonical' || !values.canonical) && <CanonicalSettingsLink language={language} />}

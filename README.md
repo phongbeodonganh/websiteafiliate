@@ -21,6 +21,8 @@ Open **Admin → Integrations → Google Insights → Google OAuth credentials**
 
 Keep the public website address in **Settings → SEO and Structured Data → Canonical Domain URL**. The Google guides use it for Analytics and Search Console property matching independently of the OAuth callback.
 
+See the [Google Insights setup guide (Tiếng Việt)](docs/integrations/SETUP.md) for OAuth, GA4, Search Console, and Cloudflare DNS verification.
+
 First, run the development server: 
 
 ```bash

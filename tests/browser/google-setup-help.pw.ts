@@ -122,6 +122,13 @@ test('links missing configuration to the canonical field and opens error-specifi
   await page.getByText('Google OAuth credentials', { exact: true }).click();
   await expect(page.getByText('APP_BASE_URL is invalid. Set it to the application origin.')).toBeVisible();
   await expect(page.getByRole('button', { name: /Copy authorized redirect URI/i })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Help with Authorized redirect URI' }).click();
+  await page.getByRole('dialog', { name: 'Authorized redirect URI' }).getByRole('combobox', { name: 'Guide language' }).selectOption('vi');
+  const redirect = page.getByRole('dialog', { name: 'URI chuyển hướng được phép' });
+  await expect(redirect.getByText('Cần kiểm tra URL gốc của ứng dụng', { exact: true })).toHaveCount(1);
+  await expect(redirect.getByText(/APP_BASE_URL=http:\/\/localhost:3000 trong \.env\.local/)).toBeVisible();
+  await expect(redirect.getByText(/URI là http:\/\/localhost:3000\/api\/v1\/integrations\/google\/callback/)).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Open Canonical Domain URL in Settings' }).first().click();
   await expect(page.getByRole('textbox', { name: 'Canonical Domain URL' })).toBeFocused();
 });

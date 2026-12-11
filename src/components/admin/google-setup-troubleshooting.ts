@@ -35,7 +35,7 @@ export const issues = {
   },
   base: {
     guide: 'redirect', title: ['Application Base URL needs attention', 'Cần kiểm tra URL gốc của ứng dụng'],
-    body: ['Set APP_BASE_URL in your hosting provider’s environment settings to the origin where you open the dashboard. Use HTTPS for production or your HTTP localhost address and port for development. Enter just the origin, with no path or query. Restart the deployment, then copy its new redirect URI.', 'Đặt APP_BASE_URL trong cấu hình môi trường của nơi lưu trữ bằng địa chỉ gốc dùng để mở bảng quản trị. Dùng HTTPS ở production hoặc địa chỉ và cổng HTTP localhost khi phát triển. Chỉ nhập địa chỉ gốc, bỏ đường dẫn và tham số. Khởi động lại rồi sao chép URI chuyển hướng mới.'],
+    body: ['The server needs a valid APP_BASE_URL to generate this deployment’s callback. Follow the steps below for your hosting environment or localhost.', 'Máy chủ cần APP_BASE_URL hợp lệ để tạo URI chuyển hướng. Làm theo các bước bên dưới cho môi trường hosting hoặc localhost.'],
   },
   gaAccess: {
     guide: 'analytics', title: ['GA4 property missing or access denied', 'Thiếu property GA4 hoặc quyền truy cập'],
